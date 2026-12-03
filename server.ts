@@ -4,7 +4,6 @@ import type { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
-import { createServer as createViteServer } from 'vite';
 
 interface PersistedAppState {
   version: string;
@@ -579,6 +578,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -595,11 +595,47 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Hotel Ganadero listo en http://localhost:${PORT}`);
-    console.log(`Datos locales: ${DATA_FILE}`);
-    console.log(`Respaldos locales: ${BACKUPS_DIR}`);
-  });
+  const listenHost =
+    process.env.LOCAL_HOST_ONLY === 'true' ? '127.0.0.1' : '0.0.0.0';
+  const allowPortFallback = process.env.ALLOW_PORT_FALLBACK === 'true';
+
+  const startListening = (candidatePort: number, attempt: number): void => {
+    const srv = app.listen(candidatePort, listenHost, () => {
+      const addr = srv.address();
+      const activePort =
+        addr && typeof addr === 'object' ? addr.port : candidatePort;
+      const localUrl = `http://127.0.0.1:${activePort}`;
+      if (process.env.LOCAL_HOST_ONLY === 'true') {
+        try {
+          ensureDirectories();
+          fs.writeFileSync(path.join(DATA_DIR, '.server_url'), localUrl, 'utf-8');
+        } catch {
+          // Ignore non-fatal URL file write error
+        }
+      }
+      console.log(`Hotel Ganadero listo en ${localUrl}`);
+      console.log(`Datos locales: ${DATA_FILE}`);
+      console.log(`Respaldos locales: ${BACKUPS_DIR}`);
+    });
+
+    srv.on('error', (err: NodeJS.ErrnoException) => {
+      if (
+        allowPortFallback &&
+        (err.code === 'EADDRINUSE' || err.code === 'EACCES') &&
+        attempt < 40
+      ) {
+        const nextPort = attempt === 39 ? 0 : candidatePort + 1;
+        startListening(nextPort, attempt + 1);
+        return;
+      }
+      console.error(
+        `No se pudo iniciar el servidor en ${listenHost}:${candidatePort} (${err.code || err.message})`
+      );
+      process.exit(1);
+    });
+  };
+
+  startListening(PORT, 0);
 }
 
 startServer();

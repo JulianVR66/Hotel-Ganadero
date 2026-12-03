@@ -11,7 +11,8 @@ echo.
 where node >nul 2>nul
 if errorlevel 1 goto :no_node
 
-if not exist "node_modules\.bin\tsx.cmd" goto :instalar_deps
+if not exist "node_modules\.bin\esbuild.cmd" goto :instalar_deps
+if not exist "node_modules\express\package.json" goto :instalar_deps
 goto :verificar_build
 
 :instalar_deps
@@ -30,40 +31,49 @@ if errorlevel 1 goto :error_install
 
 :verificar_build
 if not exist "dist\index.html" goto :compilar_app
-goto :iniciar_servidor
+if not exist "dist\server.mjs" goto :compilar_server
+goto :verificar_activo
 
 :compilar_app
 echo.
-echo [2/3] Preparando aplicacion para inicio rapido...
+echo [2/3] Compilando interfaz de usuario...
 call npm run build
 if errorlevel 1 goto :error_build
 
-:iniciar_servidor
-netstat -ano 2>nul | findstr /R ":3000 .*LISTENING" >nul 2>nul
+:compilar_server
+echo.
+echo [2/3] Preparando servidor local...
+call "%~dp0node_modules\.bin\esbuild.cmd" server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist\server.mjs
+if errorlevel 1 goto :error_build
+
+:verificar_activo
+if not exist "%~dp0scripts_windows\abrir_app.ps1" goto :arrancar_nuevo
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts_windows\abrir_app.ps1" -BaseDir "%~dp0." -CheckOnly
 if not errorlevel 1 goto :ya_activo
 
+:arrancar_nuevo
+if exist "datos_ganaderia\.server_url" del /f /q "datos_ganaderia\.server_url" >nul 2>nul
+
 echo.
-echo [3/3] Iniciando servidor local en http://localhost:3000 ...
+echo [3/3] Iniciando servidor local en tu PC...
 echo Carpeta de datos: %~dp0datos_ganaderia
 echo Carpeta de respaldos: %~dp0respaldos_ganaderia
 echo.
 echo IMPORTANTE: Deja esta ventana abierta mientras uses el programa.
-echo Para cerrar el programa al terminar, cierra esta ventana.
+echo Cuando termines de trabajar, puedes cerrarla normalmente.
 echo.
 
-if not exist "%~dp0scripts_windows\abrir_app.ps1" start "" "http://localhost:3000"
-if exist "%~dp0scripts_windows\abrir_app.ps1" start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts_windows\abrir_app.ps1"
+if exist "%~dp0scripts_windows\abrir_app.ps1" start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts_windows\abrir_app.ps1" -BaseDir "%~dp0."
 
 set "NODE_ENV=production"
-call "%~dp0node_modules\.bin\tsx.cmd" server.ts
+set "LOCAL_HOST_ONLY=true"
+set "ALLOW_PORT_FALLBACK=true"
+node "%~dp0dist\server.mjs"
 if errorlevel 1 goto :error_server
 goto :fin
 
 :ya_activo
-echo [OK] El servidor local ya esta activo en el puerto 3000.
-echo Abriendo ventana de Hotel Ganadero...
-if not exist "%~dp0scripts_windows\abrir_app.ps1" start "" "http://localhost:3000"
-if exist "%~dp0scripts_windows\abrir_app.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts_windows\abrir_app.ps1" -NoWait
+echo [OK] Hotel Ganadero ya estaba activo. Se abrio la ventana.
 goto :fin
 
 :no_node
@@ -93,8 +103,8 @@ exit /b 1
 
 :error_server
 echo.
-echo [ERROR] El servidor local se detuvo con un error.
-echo Revisa el mensaje anterior para ver el detalle.
+echo [ERROR] El servidor local no pudo iniciar o se detuvo con un error.
+echo Revisa el mensaje de arriba para ver el detalle.
 pause
 exit /b 1
 
