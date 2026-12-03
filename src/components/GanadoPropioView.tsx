@@ -39,6 +39,7 @@ import {
 } from '../utils/format';
 import { CsvSection } from '../utils/excel';
 import { CategorySelect } from './CategorySelect';
+import { RazaGanadoSelect } from './RazaGanadoSelect';
 import { LotOption, PesajesSection } from './PesajesSection';
 import { SanidadSection } from './SanidadSection';
 
@@ -1964,7 +1965,11 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                 e.preventDefault();
                 if (!animalModal.form.id.trim()) return;
                 onSaveAnimal(
-                  animalModal.form,
+                  {
+                    ...animalModal.form,
+                    id: animalModal.form.id.trim(),
+                    raza: animalModal.form.raza.trim() || 'Cebú Comercial',
+                  },
                   animalModal.isNew,
                   animalModal.originalId
                 );
@@ -2067,19 +2072,21 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Raza
+                  <label
+                    htmlFor="animal-raza-select"
+                    className="block text-xs font-semibold text-[#1B4332] mb-1"
+                  >
+                    Raza *
                   </label>
-                  <input
-                    type="text"
+                  <RazaGanadoSelect
+                    id="animal-raza-select"
                     value={animalModal.form.raza}
-                    onChange={(e) =>
+                    onChange={(raza) =>
                       setAnimalModal({
                         ...animalModal,
-                        form: { ...animalModal.form, raza: e.target.value },
+                        form: { ...animalModal.form, raza },
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
                   />
                 </div>
 

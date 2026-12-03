@@ -23,6 +23,34 @@ export const CATEGORIAS_GANADO = [
 
 export const CATEGORIA_OTRA = 'Otra (escribir)';
 
+export const RAZAS_GANADO = [
+  'Cebú Comercial',
+  'Brahman',
+  'Brahman Rojo',
+  'Nelore',
+  'Gyr',
+  'Guzerá',
+  'F1 (Cebú x Taurino)',
+  'Girolando',
+  'Simmental',
+  'Simbrah',
+  'Brangus',
+  'Braford',
+  'Angus',
+  'Charolais',
+  'Limousin',
+  'Senepol',
+  'Romosinuano',
+  'Blanco Orejinegro (BON)',
+  'Normando',
+  'Holstein',
+  'Jersey',
+  'Pardo Suizo',
+  'Criollo / Mestizo',
+] as const;
+
+export const RAZA_OTRA = 'Otra raza (escribir)';
+
 export const SIN_LOTE_ID = 'SIN_LOTE';
 
 export const RUBROS_GASTO_SANIDAD = [
