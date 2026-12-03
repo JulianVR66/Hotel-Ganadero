@@ -1,0 +1,34 @@
+HOTEL GANADERO - INSTALACION EN WINDOWS (SIN .EXE PREVIO)
+==========================================================
+
+Nota importante:
+El ZIP descargado desde Google AI Studio contiene el codigo fuente de la
+aplicacion, por lo que no trae un archivo .exe precompilado. En su lugar,
+se incluyen ejecutables directos para Windows (.bat) que funcionan igual
+y guardan toda tu informacion en carpetas locales de este mismo PC.
+
+PASOS PARA USAR EN TU COMPUTADOR (WINDOWS):
+
+1. Instalar Node.js (solo una vez):
+   - Descarga la version LTS desde https://nodejs.org e instala normalmente.
+
+2. Descomprimir este ZIP en una carpeta fija de tu PC:
+   - Ejemplo recomendado: C:\HotelGanadero
+
+3. Abrir la aplicacion:
+   - Haz doble clic en: Abrir_Hotel_Ganadero.bat
+   - La primera vez instalara automaticamente lo necesario y compilara la app
+     (requiere internet solo esa primera vez; despues funciona 100% offline).
+   - La aplicacion se abrira en una ventana propia de escritorio.
+
+4. Crear icono en el Escritorio (opcional):
+   - Haz doble clic en: Crear_Acceso_Directo.bat
+   - Esto crea el acceso directo "Hotel Ganadero" en tu Escritorio.
+
+DONDE SE GUARDAN TUS DATOS Y RESPALDOS:
+- Base de datos local: datos_ganaderia\hotel_ganadero_datos.json
+- Respaldos automaticos: respaldos_ganaderia\
+
+Si vienes de la vista previa web de Google AI Studio y ya habias cargado
+datos ahi, descarga antes tu archivo .json o .xlsx desde "Exportar Excel"
+o "Respaldar ahora" e importalo cuando abras la aplicacion en tu PC.
