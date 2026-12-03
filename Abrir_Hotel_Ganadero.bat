@@ -1,5 +1,5 @@
 @echo off
-chcp 65001 >nul
+setlocal
 title Hotel Ganadero - Aplicacion Local
 cd /d "%~dp0"
 
@@ -8,68 +8,95 @@ echo   HOTEL GANADERO - INICIADOR LOCAL PARA WINDOWS
 echo ==================================================
 echo.
 
-where node >nul 2>&1
-if errorlevel 1 (
-  echo [!] No se encontro Node.js instalado en este PC.
-  echo.
-  echo Para ejecutar Hotel Ganadero sin internet necesitas instalar
-  echo Node.js ^(version LTS recomendada^) una sola vez.
-  echo Se abrira la pagina oficial de descarga...
-  start "" "https://nodejs.org/"
-  echo.
-  echo Despues de instalar Node.js, vuelve a hacer doble clic aqui.
-  pause
-  exit /b 1
-)
+where node >nul 2>nul
+if errorlevel 1 goto :no_node
 
-if not exist "node_modules" (
-  echo [1/3] Primera ejecucion: instalando dependencias locales...
-  echo Esto puede tardar entre 30 segundos y 2 minutos.
-  echo.
-  call npm install
-  if errorlevel 1 (
-    echo.
-    echo [ERROR] No se pudieron instalar las dependencias.
-    echo Verifica tu conexion a internet solo para esta primera instalacion.
-    pause
-    exit /b 1
-  )
-  echo.
-)
+if not exist "node_modules\.bin\tsx.cmd" goto :instalar_deps
+goto :verificar_build
 
-if not exist "dist\index.html" (
-  echo [2/3] Preparando aplicacion para inicio rapido...
-  call npm run build
-  if errorlevel 1 (
-    echo.
-    echo [ERROR] Fallo la compilacion inicial de la aplicacion.
-    pause
-    exit /b 1
-  )
-  echo.
-)
+:instalar_deps
+echo [1/3] Primera ejecucion: instalando dependencias locales...
+echo Esto puede tardar entre 30 segundos y 2 minutos.
+echo.
+call npm install --include=dev --no-audit --no-fund
+if errorlevel 1 goto :reintentar_install
+goto :verificar_build
 
-powershell -NoProfile -Command "try { $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 3000); $c.Close(); exit 0 } catch { exit 1 }"
-if %errorlevel%==0 (
-  echo [OK] El servidor ya estaba activo. Abriendo ventana...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "$url='http://localhost:3000'; $candidates=@(\"$env:ProgramFiles\Google\Chrome\Application\chrome.exe\",\"${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe\",\"$env:LocalAppData\Google\Chrome\Application\chrome.exe\",\"${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe\",\"$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe\"); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if ($exe) { Start-Process $exe \"--app=$url\" } else { Start-Process $url }"
-  exit /b 0
-)
+:reintentar_install
+echo.
+echo Reintentando instalacion en modo compatible...
+call npm install --include=dev --legacy-peer-deps --no-audit --no-fund
+if errorlevel 1 goto :error_install
 
+:verificar_build
+if not exist "dist\index.html" goto :compilar_app
+goto :iniciar_servidor
+
+:compilar_app
+echo.
+echo [2/3] Preparando aplicacion para inicio rapido...
+call npm run build
+if errorlevel 1 goto :error_build
+
+:iniciar_servidor
+netstat -ano 2>nul | findstr /R ":3000 .*LISTENING" >nul 2>nul
+if not errorlevel 1 goto :ya_activo
+
+echo.
 echo [3/3] Iniciando servidor local en http://localhost:3000 ...
-echo Tus datos se guardan en: %~dp0datos_ganaderia
-echo Tus respaldos se guardan en: %~dp0respaldos_ganaderia
+echo Carpeta de datos: %~dp0datos_ganaderia
+echo Carpeta de respaldos: %~dp0respaldos_ganaderia
 echo.
-echo IMPORTANTE: No cierres esta ventana negra mientras uses la aplicacion.
-echo Cuando termines de trabajar, puedes cerrarla normalmente.
+echo IMPORTANTE: Deja esta ventana abierta mientras uses el programa.
+echo Para cerrar el programa al terminar, cierra esta ventana.
 echo.
 
-start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command "$url='http://localhost:3000'; for($i=0;$i -lt 40;$i++){ try{ $c=New-Object System.Net.Sockets.TcpClient('127.0.0.1',3000); $c.Close(); break } catch { Start-Sleep -Milliseconds 500 } }; $candidates=@(\"$env:ProgramFiles\Google\Chrome\Application\chrome.exe\",\"${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe\",\"$env:LocalAppData\Google\Chrome\Application\chrome.exe\",\"${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe\",\"$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe\"); $exe=$candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if ($exe) { Start-Process $exe \"--app=$url\" } else { Start-Process $url }"
+if not exist "%~dp0scripts_windows\abrir_app.ps1" start "" "http://localhost:3000"
+if exist "%~dp0scripts_windows\abrir_app.ps1" start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts_windows\abrir_app.ps1"
 
 set "NODE_ENV=production"
-call npx tsx server.ts
-if errorlevel 1 (
-  echo.
-  echo [ERROR] El servidor local se detuvo inesperadamente.
-  pause
-)
+call "%~dp0node_modules\.bin\tsx.cmd" server.ts
+if errorlevel 1 goto :error_server
+goto :fin
+
+:ya_activo
+echo [OK] El servidor local ya esta activo en el puerto 3000.
+echo Abriendo ventana de Hotel Ganadero...
+if not exist "%~dp0scripts_windows\abrir_app.ps1" start "" "http://localhost:3000"
+if exist "%~dp0scripts_windows\abrir_app.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts_windows\abrir_app.ps1" -NoWait
+goto :fin
+
+:no_node
+echo [!] No se encontro Node.js instalado en este PC.
+echo.
+echo Para ejecutar Hotel Ganadero en tu computador necesitas instalar
+echo Node.js ^(version LTS recomendada^) una sola vez desde:
+echo   https://nodejs.org/
+echo.
+start "" "https://nodejs.org/"
+pause
+exit /b 1
+
+:error_install
+echo.
+echo [ERROR] No se pudieron instalar las dependencias con npm.
+echo Asegurate de tener conexion a internet solo en esta primera instalacion
+echo y que la carpeta tenga permisos de escritura ^(por ejemplo C:\HotelGanadero^).
+pause
+exit /b 1
+
+:error_build
+echo.
+echo [ERROR] No se pudo compilar la aplicacion localmente.
+pause
+exit /b 1
+
+:error_server
+echo.
+echo [ERROR] El servidor local se detuvo con un error.
+echo Revisa el mensaje anterior para ver el detalle.
+pause
+exit /b 1
+
+:fin
+endlocal
