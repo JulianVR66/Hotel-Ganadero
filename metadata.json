@@ -1,0 +1,6 @@
+{
+  "name": "Hotel Ganadero — Gestión Ganadera",
+  "description": "Sistema de gestión ganadera con separación estricta de Ganado Propio/Familia, Ganado al Aumento 50%, Resumen Independiente, respaldos locales y compatibilidad con Excel (.xlsx/.csv).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

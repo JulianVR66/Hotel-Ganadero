@@ -1,0 +1,1512 @@
+import * as XLSX from 'xlsx';
+import {
+  AnimalPropio,
+  AppDataState,
+  EstadoAnimal,
+  Integrante,
+  LineaGasto,
+  LineaNegocio,
+  LoteAumento,
+  LotePropio,
+  PesajeRecord,
+  SIN_LOTE_ID,
+  SanidadGastoRecord,
+  SexoAnimal,
+  SocioAumento,
+} from '../types/cattle';
+import {
+  calcCostoPuesto,
+  calcMetricasAumento,
+  calcResumenPorIntegrante,
+  calcUtilidadLotePropio,
+  getLineaGastoLabel,
+  resolveSanidadOwnerId,
+} from './format';
+
+export type CsvSection =
+  | 'propio'
+  | 'animales'
+  | 'aumento'
+  | 'resumen'
+  | 'pesajes'
+  | 'sanidad';
+
+export interface ImportPreviewResult {
+  valid: boolean;
+  fileName: string;
+  fileType: 'xlsx' | 'csv' | 'json';
+  integrantesCount: number;
+  lotesPropiosCount: number;
+  animalesPropiosCount: number;
+  sociosAumentoCount: number;
+  lotesAumentoCount: number;
+  pesajesCount: number;
+  sanidadGastosCount: number;
+  warnings: string[];
+  errors: string[];
+  parsedState?: AppDataState;
+}
+
+function normalizeHeader(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function parseLocalizedNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : fallback;
+  }
+  const raw = String(value ?? '').trim();
+  if (!raw) return fallback;
+  const cleaned = raw.replace(/[$%\s]/g, '').replace(/kg/gi, '');
+  if (!cleaned) return fallback;
+
+  if (cleaned.includes('.') && cleaned.includes(',')) {
+    const normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    const num = Number(normalized);
+    return Number.isFinite(num) ? num : fallback;
+  }
+
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+    const normalized = cleaned.replace(/\./g, '');
+    const num = Number(normalized);
+    return Number.isFinite(num) ? num : fallback;
+  }
+
+  if (cleaned.includes(',') && !cleaned.includes('.')) {
+    const normalized = cleaned.replace(',', '.');
+    const num = Number(normalized);
+    return Number.isFinite(num) ? num : fallback;
+  }
+
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function parseExcelDate(value: unknown): string {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value === 'number' && value > 20000 && value < 70000) {
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (parsed) {
+      const m = String(parsed.m).padStart(2, '0');
+      const d = String(parsed.d).padStart(2, '0');
+      return `${parsed.y}-${m}-${d}`;
+    }
+  }
+  const str = String(value ?? '').trim();
+  if (!str) return new Date().toISOString().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
+    const [d, m, y] = str.split('/');
+    return `${y}-${m}-${d}`;
+  }
+  return str;
+}
+
+function getField(row: Record<string, unknown>, candidates: string[]): unknown {
+  const entries = Object.entries(row);
+  for (const cand of candidates) {
+    const normCand = normalizeHeader(cand);
+    for (const [k, v] of entries) {
+      if (normalizeHeader(k) === normCand) {
+        return v;
+      }
+    }
+  }
+  return undefined;
+}
+
+function getPesoBasePesaje(
+  p: PesajeRecord,
+  lotePropioMap: Map<string, LotePropio>,
+  animalMap: Map<string, AnimalPropio>,
+  loteAumentoMap: Map<string, LoteAumento>
+): number {
+  if (p.linea === 'propio') {
+    if (p.animalId && animalMap.has(p.animalId)) {
+      return animalMap.get(p.animalId)!.pesoIngresoKg;
+    }
+    return lotePropioMap.get(p.loteId)?.pesoTotalKg ?? 0;
+  }
+  return loteAumentoMap.get(p.loteId)?.pesoInicialKg ?? 0;
+}
+
+export function buildInstructionRows(): Array<Record<string, string>> {
+  return [
+    {
+      Seccion: 'Línea 1 — Ganado Propio y de Familia',
+      Regla:
+        'Cada integrante recibe un ID automático (INT-01, INT-02, ...). Su contabilidad es 100% independiente. NUNCA genera deuda al dueño, abonos de hotel ni reparto de kilos.',
+      Formula:
+        'Costo Puesto = (Peso Total kg × Precio/kg) + Flete/Comisión | Utilidad Neta (con venta) = Ingreso Neto Venta - Costo Puesto',
+    },
+    {
+      Seccion: 'Inventario Individual (Animales Propios)',
+      Regla:
+        'Cada animal registra ID/Arete, Lote, Integrante, Fecha de ingreso, Raza, Sexo (Macho, Hembra, Mixto), Peso de ingreso (kg), Estado (En Hotel, Vendido, Baja) y Observaciones.',
+      Formula: 'Seguimiento individual conciliado con cada lote propio.',
+    },
+    {
+      Seccion: 'Línea 2 — Ganado al Aumento (Sociedad)',
+      Regla:
+        'Cada socio tiene su ID automático (SOC-01, SOC-02, ...). Reparto por defecto del 50% sobre los kilos ganados cuando Peso Venta > 0.',
+      Formula:
+        'Kilos Ganados = Peso Venta - Peso Inicial | Kilos Socio = Kilos Ganados × % Socio | Kilos Finca = Kilos Ganados - Kilos Socio | Valor Bruto = Kilos Socio × Precio Venta/kg | Neto Pagar = Valor Bruto - Deducciones | Saldo = Neto Pagar - Pagos Realizados',
+    },
+    {
+      Seccion: 'Línea 3 — Resumen Independiente',
+      Regla:
+        'Consolida por integrante de Ganado Propio / Familia: ID, Nombre, Tipo/Parentesco, Lotes, Cabezas Activas, Cabezas Vendidas, Kilos Ingreso, Costo Puesto, Gastos / Sanidad, Ingreso Venta y Utilidad Neta.',
+      Formula: 'Sin mezclar cifras de Ganado al Aumento ni deudas de hotel.',
+    },
+    {
+      Seccion: 'Control de Pesajes y Gastos_Sanidad',
+      Regla:
+        'Registra pesajes periódicos (por lote o arete) y gastos operativos/sanitarios vinculados a Ganado Propio / Familia, Ganado al Aumento (50%) o General / Finca.',
+      Formula:
+        'Kilos Ganados Acumulados = Peso Registrado - Peso Base de Ingreso',
+    },
+    {
+      Seccion: 'Respaldos y Compatibilidad Excel',
+      Regla:
+        'Al importar un archivo .xlsx o .csv, la aplicación crea automáticamente un respaldo local previo con fecha y hora para evitar cualquier pérdida de datos.',
+      Formula:
+        'Hojas compatibles: Ganado Propio Familia, Animales Propios, Ganado al Aumento 50%, Resumen Independiente, Pesajes, Gastos_Sanidad, Instrucciones.',
+    },
+  ];
+}
+
+export function exportToXlsx(state: AppDataState): string {
+  const wb = XLSX.utils.book_new();
+
+  const integranteMap = new Map(state.integrantes.map((i) => [i.id, i]));
+  const socioMap = new Map(state.sociosAumento.map((s) => [s.id, s]));
+  const lotePropioMap = new Map(state.lotesPropios.map((l) => [l.id, l]));
+  const animalMap = new Map(state.animalesPropios.map((a) => [a.id, a]));
+  const loteAumentoMap = new Map(state.lotesAumento.map((l) => [l.id, l]));
+
+  // 1. Hoja Ganado Propio Familia
+  const lotesRows: Array<Record<string, unknown>> = [];
+  const integrantesConLotes = new Set<string>();
+
+  for (const lote of state.lotesPropios) {
+    const integ = integranteMap.get(lote.integranteId);
+    integrantesConLotes.add(lote.integranteId);
+    lotesRows.push({
+      'ID Integrante': lote.integranteId,
+      'Nombre Integrante': integ?.nombre ?? '',
+      'Tipo / Parentesco': integ?.tipoParentesco ?? 'Propio',
+      'ID Lote': lote.id,
+      'Fecha Compra': lote.fechaCompra,
+      Proveedor: lote.proveedor,
+      Categoria: lote.categoria,
+      Cabezas: lote.cabezas,
+      'Peso Total (kg)': lote.pesoTotalKg,
+      'Precio / kg': lote.precioKg,
+      'Flete / Comision': lote.fleteComision,
+      'Costo Total Puesto': lote.costoTotalPuesto,
+      'Cabezas Vendidas': lote.cabezasVendidas,
+      'Ingreso Neto Venta': lote.ingresoNetoVenta,
+      'Utilidad Neta': calcUtilidadLotePropio(lote),
+      'Fecha Venta': lote.fechaVenta ?? '',
+      Comprador: lote.comprador ?? '',
+      Observaciones: lote.observaciones ?? '',
+    });
+  }
+
+  for (const integ of state.integrantes) {
+    if (!integrantesConLotes.has(integ.id)) {
+      lotesRows.push({
+        'ID Integrante': integ.id,
+        'Nombre Integrante': integ.nombre,
+        'Tipo / Parentesco': integ.tipoParentesco,
+        'ID Lote': '',
+        'Fecha Compra': integ.creadoEn,
+        Proveedor: '',
+        Categoria: '',
+        Cabezas: 0,
+        'Peso Total (kg)': 0,
+        'Precio / kg': 0,
+        'Flete / Comision': 0,
+        'Costo Total Puesto': 0,
+        'Cabezas Vendidas': 0,
+        'Ingreso Neto Venta': 0,
+        'Utilidad Neta': 0,
+        'Fecha Venta': '',
+        Comprador: '',
+        Observaciones: integ.notas ?? '',
+      });
+    }
+  }
+
+  const wsPropio = XLSX.utils.json_to_sheet(
+    lotesRows.length > 0
+      ? lotesRows
+      : [
+          {
+            'ID Integrante': '',
+            'Nombre Integrante': '',
+            'Tipo / Parentesco': '',
+            'ID Lote': '',
+            'Fecha Compra': '',
+            Proveedor: '',
+            Categoria: '',
+            Cabezas: 0,
+            'Peso Total (kg)': 0,
+            'Precio / kg': 0,
+            'Flete / Comision': 0,
+            'Costo Total Puesto': 0,
+            'Cabezas Vendidas': 0,
+            'Ingreso Neto Venta': 0,
+            'Utilidad Neta': 0,
+            'Fecha Venta': '',
+            Comprador: '',
+            Observaciones: '',
+          },
+        ]
+  );
+  wsPropio['!cols'] = [
+    { wch: 13 },
+    { wch: 30 },
+    { wch: 18 },
+    { wch: 11 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 10 },
+    { wch: 15 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 28 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsPropio, 'Ganado Propio Familia');
+
+  // 2. Hoja Animales Propios
+  const animalesRows = state.animalesPropios.map((a) => ({
+    'ID / Arete': a.id,
+    Lote: a.loteId,
+    'ID Integrante': a.integranteId,
+    Integrante: integranteMap.get(a.integranteId)?.nombre ?? '',
+    'Fecha Ingreso': a.fechaIngreso,
+    Raza: a.raza,
+    Sexo: a.sexo,
+    'Peso Ingreso (kg)': a.pesoIngresoKg,
+    Estado: a.estado,
+    Observaciones: a.observaciones ?? '',
+  }));
+  const wsAnimales = XLSX.utils.json_to_sheet(
+    animalesRows.length > 0
+      ? animalesRows
+      : [
+          {
+            'ID / Arete': '',
+            Lote: '',
+            'ID Integrante': '',
+            Integrante: '',
+            'Fecha Ingreso': '',
+            Raza: '',
+            Sexo: '',
+            'Peso Ingreso (kg)': 0,
+            Estado: 'En Hotel',
+            Observaciones: '',
+          },
+        ]
+  );
+  wsAnimales['!cols'] = [
+    { wch: 13 },
+    { wch: 11 },
+    { wch: 13 },
+    { wch: 28 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 17 },
+    { wch: 12 },
+    { wch: 30 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsAnimales, 'Animales Propios');
+
+  // 3. Hoja Ganado al Aumento 50%
+  const aumentoRows: Array<Record<string, unknown>> = [];
+  const sociosConLotes = new Set<string>();
+
+  for (const lote of state.lotesAumento) {
+    const socio = socioMap.get(lote.socioId);
+    sociosConLotes.add(lote.socioId);
+    const m = calcMetricasAumento(lote);
+    aumentoRows.push({
+      'ID Socio': lote.socioId,
+      'Nombre Socio': socio?.nombre ?? '',
+      Contacto: socio?.contacto ?? '',
+      'ID Lote': lote.id,
+      'Fecha Ingreso': lote.fechaIngreso,
+      Categoria: lote.categoria || 'Novillos Levante',
+      'Descripcion Lote': lote.descripcionLote,
+      Cabezas: lote.cabezas,
+      'Peso Inicial (kg)': lote.pesoInicialKg,
+      'Peso Venta (kg)': lote.pesoVentaKg,
+      'Precio Venta / kg': lote.precioVentaKg,
+      '% Socio': lote.porcentajeSocio,
+      'Kilos Ganados': m.kilosGanados,
+      'Kilos Socio': m.kilosSocio,
+      'Kilos Finca': m.kilosFinca,
+      'Valor Bruto Socio': m.valorBrutoSocio,
+      Deducciones: m.deducciones,
+      'Neto a Pagar Socio': m.netoPagarSocio,
+      'Pagos Realizados': m.pagosRealizados,
+      'Saldo Pendiente': m.saldoPendiente,
+      'Fecha Liquidacion': lote.fechaLiquidacion ?? '',
+      Observaciones: lote.observaciones ?? '',
+    });
+  }
+
+  for (const socio of state.sociosAumento) {
+    if (!sociosConLotes.has(socio.id)) {
+      aumentoRows.push({
+        'ID Socio': socio.id,
+        'Nombre Socio': socio.nombre,
+        Contacto: socio.contacto ?? '',
+        'ID Lote': '',
+        'Fecha Ingreso': socio.creadoEn,
+        Categoria: '',
+        'Descripcion Lote': '',
+        Cabezas: 0,
+        'Peso Inicial (kg)': 0,
+        'Peso Venta (kg)': 0,
+        'Precio Venta / kg': 0,
+        '% Socio': socio.porcentajeDefault,
+        'Kilos Ganados': 0,
+        'Kilos Socio': 0,
+        'Kilos Finca': 0,
+        'Valor Bruto Socio': 0,
+        Deducciones: 0,
+        'Neto a Pagar Socio': 0,
+        'Pagos Realizados': 0,
+        'Saldo Pendiente': 0,
+        'Fecha Liquidacion': '',
+        Observaciones: socio.notas ?? '',
+      });
+    }
+  }
+
+  const wsAumento = XLSX.utils.json_to_sheet(
+    aumentoRows.length > 0
+      ? aumentoRows
+      : [
+          {
+            'ID Socio': '',
+            'Nombre Socio': '',
+            Contacto: '',
+            'ID Lote': '',
+            'Fecha Ingreso': '',
+            Categoria: '',
+            'Descripcion Lote': '',
+            Cabezas: 0,
+            'Peso Inicial (kg)': 0,
+            'Peso Venta (kg)': 0,
+            'Precio Venta / kg': 0,
+            '% Socio': 50,
+            'Kilos Ganados': 0,
+            'Kilos Socio': 0,
+            'Kilos Finca': 0,
+            'Valor Bruto Socio': 0,
+            Deducciones: 0,
+            'Neto a Pagar Socio': 0,
+            'Pagos Realizados': 0,
+            'Saldo Pendiente': 0,
+            'Fecha Liquidacion': '',
+            Observaciones: '',
+          },
+        ]
+  );
+  wsAumento['!cols'] = [
+    { wch: 11 },
+    { wch: 26 },
+    { wch: 18 },
+    { wch: 11 },
+    { wch: 13 },
+    { wch: 24 },
+    { wch: 24 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 16 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 13 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 26 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsAumento, 'Ganado al Aumento 50%');
+
+  // 4. Hoja Resumen Independiente
+  const resumen = calcResumenPorIntegrante(
+    state.integrantes,
+    state.lotesPropios,
+    state.animalesPropios,
+    state.sanidadGastos
+  );
+  const resumenRows: Array<Record<string, unknown>> = resumen.map((r) => ({
+    ID: r.id,
+    Nombre: r.nombre,
+    'Tipo / Parentesco': r.tipoParentesco,
+    Lotes: r.lotes,
+    'Cabezas Activas': r.cabezasActivas,
+    'Cabezas Vendidas': r.cabezasVendidas,
+    'Kilos de Ingreso': r.kilosIngreso,
+    'Costo Puesto': r.costoPuesto,
+    'Gastos / Sanidad': r.gastosSanidad,
+    'Ingreso por Venta': r.ingresoVenta,
+    'Utilidad Neta': r.utilidadNeta,
+  }));
+  resumenRows.push({
+    ID: 'TOTAL',
+    Nombre: 'Consolidado Ganado Propio / Familia',
+    'Tipo / Parentesco': '-',
+    Lotes: resumen.reduce((s, r) => s + r.lotes, 0),
+    'Cabezas Activas': resumen.reduce((s, r) => s + r.cabezasActivas, 0),
+    'Cabezas Vendidas': resumen.reduce((s, r) => s + r.cabezasVendidas, 0),
+    'Kilos de Ingreso': resumen.reduce((s, r) => s + r.kilosIngreso, 0),
+    'Costo Puesto': resumen.reduce((s, r) => s + r.costoPuesto, 0),
+    'Gastos / Sanidad': resumen.reduce((s, r) => s + r.gastosSanidad, 0),
+    'Ingreso por Venta': resumen.reduce((s, r) => s + r.ingresoVenta, 0),
+    'Utilidad Neta': resumen.reduce((s, r) => s + r.utilidadNeta, 0),
+  });
+  const wsResumen = XLSX.utils.json_to_sheet(resumenRows);
+  wsResumen['!cols'] = [
+    { wch: 11 },
+    { wch: 30 },
+    { wch: 18 },
+    { wch: 9 },
+    { wch: 16 },
+    { wch: 17 },
+    { wch: 17 },
+    { wch: 16 },
+    { wch: 17 },
+    { wch: 18 },
+    { wch: 16 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen Independiente');
+
+  // 5. Hoja Pesajes
+  const pesajesRows = state.pesajes.map((p) => {
+    const pesoBase = getPesoBasePesaje(
+      p,
+      lotePropioMap,
+      animalMap,
+      loteAumentoMap
+    );
+    const propietario =
+      p.linea === 'propio'
+        ? integranteMap.get(lotePropioMap.get(p.loteId)?.integranteId ?? '')
+            ?.nombre ?? ''
+        : socioMap.get(loteAumentoMap.get(p.loteId)?.socioId ?? '')?.nombre ??
+          '';
+    return {
+      Linea: p.linea === 'propio' ? 'Ganado Propio / Familia' : 'Ganado al Aumento',
+      'ID Pesaje': p.id,
+      Lote: p.loteId,
+      'Arete / Animal': p.animalId ?? '',
+      'Integrante / Socio': propietario,
+      Fecha: p.fecha,
+      Cabezas: p.cabezasPesadas,
+      'Peso Registrado (kg)': p.pesoTotalKg,
+      'Peso Base (kg)': pesoBase,
+      'Kilos Ganados Acum.': Number((p.pesoTotalKg - pesoBase).toFixed(1)),
+      Observaciones: p.observaciones ?? '',
+    };
+  });
+  const wsPesajes = XLSX.utils.json_to_sheet(
+    pesajesRows.length > 0
+      ? pesajesRows
+      : [
+          {
+            Linea: '',
+            'ID Pesaje': '',
+            Lote: '',
+            'Arete / Animal': '',
+            'Integrante / Socio': '',
+            Fecha: '',
+            Cabezas: 0,
+            'Peso Registrado (kg)': 0,
+            'Peso Base (kg)': 0,
+            'Kilos Ganados Acum.': 0,
+            Observaciones: '',
+          },
+        ]
+  );
+  wsPesajes['!cols'] = [
+    { wch: 24 },
+    { wch: 12 },
+    { wch: 11 },
+    { wch: 15 },
+    { wch: 28 },
+    { wch: 13 },
+    { wch: 10 },
+    { wch: 20 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 30 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsPesajes, 'Pesajes');
+
+  // 6. Hoja dedicada Gastos_Sanidad
+  const sanidadRows = state.sanidadGastos.map((s) => {
+    const ownerId = resolveSanidadOwnerId(
+      s,
+      state.lotesPropios,
+      state.lotesAumento
+    );
+    const ownerName =
+      s.linea === 'propio'
+        ? integranteMap.get(ownerId ?? '')?.nombre ?? ownerId ?? ''
+        : s.linea === 'aumento'
+        ? socioMap.get(ownerId ?? '')?.nombre ?? ownerId ?? ''
+        : 'General / Finca';
+    return {
+      'ID Registro': s.id,
+      Fecha: s.fecha,
+      Linea: getLineaGastoLabel(s.linea),
+      'ID Integrante / Socio': ownerId ?? '',
+      'Integrante / Socio': ownerName,
+      Lote: s.loteId === SIN_LOTE_ID ? 'Sin lote específico' : s.loteId,
+      'Animal / Arete': s.animalId ?? '',
+      'Rubro / Categoria': s.tipo,
+      'Producto / Detalle': s.productoDetalle,
+      Cabezas: s.cabezasTratadas,
+      'Proxima Aplicacion': s.proximaAplicacion ?? '',
+      'Valor / Monto': s.costoTotal,
+      'Medio de Pago': s.medioPago ?? 'Efectivo / Caja',
+      Observaciones: s.observaciones ?? '',
+    };
+  });
+  const wsSanidad = XLSX.utils.json_to_sheet(
+    sanidadRows.length > 0
+      ? sanidadRows
+      : [
+          {
+            'ID Registro': '',
+            Fecha: '',
+            Linea: '',
+            'ID Integrante / Socio': '',
+            'Integrante / Socio': '',
+            Lote: '',
+            'Animal / Arete': '',
+            'Rubro / Categoria': '',
+            'Producto / Detalle': '',
+            Cabezas: 0,
+            'Proxima Aplicacion': '',
+            'Valor / Monto': 0,
+            'Medio de Pago': '',
+            Observaciones: '',
+          },
+        ]
+  );
+  wsSanidad['!cols'] = [
+    { wch: 12 },
+    { wch: 13 },
+    { wch: 24 },
+    { wch: 18 },
+    { wch: 28 },
+    { wch: 18 },
+    { wch: 15 },
+    { wch: 26 },
+    { wch: 30 },
+    { wch: 10 },
+    { wch: 17 },
+    { wch: 15 },
+    { wch: 22 },
+    { wch: 30 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsSanidad, 'Gastos_Sanidad');
+
+  // 7. Hoja Instrucciones
+  const wsInstrucciones = XLSX.utils.json_to_sheet(buildInstructionRows());
+  wsInstrucciones['!cols'] = [{ wch: 34 }, { wch: 68 }, { wch: 68 }];
+  XLSX.utils.book_append_sheet(wb, wsInstrucciones, 'Instrucciones');
+
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName = `Finanzas_Hotel_Ganadero_${datePart}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  return fileName;
+}
+
+export function exportSectionToCsv(
+  section: CsvSection,
+  state: AppDataState
+): string {
+  const integranteMap = new Map(state.integrantes.map((i) => [i.id, i]));
+  const socioMap = new Map(state.sociosAumento.map((s) => [s.id, s]));
+  const lotePropioMap = new Map(state.lotesPropios.map((l) => [l.id, l]));
+  const animalMap = new Map(state.animalesPropios.map((a) => [a.id, a]));
+  const loteAumentoMap = new Map(state.lotesAumento.map((l) => [l.id, l]));
+  let rows: Array<Record<string, unknown>> = [];
+  const label = section;
+
+  if (section === 'propio') {
+    rows = state.lotesPropios.map((l) => ({
+      'ID Integrante': l.integranteId,
+      'Nombre Integrante': integranteMap.get(l.integranteId)?.nombre ?? '',
+      'Tipo / Parentesco':
+        integranteMap.get(l.integranteId)?.tipoParentesco ?? 'Propio',
+      'ID Lote': l.id,
+      'Fecha Compra': l.fechaCompra,
+      Proveedor: l.proveedor,
+      Categoria: l.categoria,
+      Cabezas: l.cabezas,
+      'Peso Total (kg)': l.pesoTotalKg,
+      'Precio / kg': l.precioKg,
+      'Flete / Comision': l.fleteComision,
+      'Costo Total Puesto': l.costoTotalPuesto,
+      'Cabezas Vendidas': l.cabezasVendidas,
+      'Ingreso Neto Venta': l.ingresoNetoVenta,
+      'Utilidad Neta': calcUtilidadLotePropio(l),
+      'Fecha Venta': l.fechaVenta ?? '',
+      Comprador: l.comprador ?? '',
+      Observaciones: l.observaciones ?? '',
+    }));
+  } else if (section === 'animales') {
+    rows = state.animalesPropios.map((a) => ({
+      'ID / Arete': a.id,
+      Lote: a.loteId,
+      'ID Integrante': a.integranteId,
+      Integrante: integranteMap.get(a.integranteId)?.nombre ?? '',
+      'Fecha Ingreso': a.fechaIngreso,
+      Raza: a.raza,
+      Sexo: a.sexo,
+      'Peso Ingreso (kg)': a.pesoIngresoKg,
+      Estado: a.estado,
+      Observaciones: a.observaciones ?? '',
+    }));
+  } else if (section === 'aumento') {
+    rows = state.lotesAumento.map((l) => {
+      const m = calcMetricasAumento(l);
+      return {
+        'ID Socio': l.socioId,
+        'Nombre Socio': socioMap.get(l.socioId)?.nombre ?? '',
+        'ID Lote': l.id,
+        'Fecha Ingreso': l.fechaIngreso,
+        Categoria: l.categoria || 'Novillos Levante',
+        'Descripcion Lote': l.descripcionLote,
+        Cabezas: l.cabezas,
+        'Peso Inicial (kg)': l.pesoInicialKg,
+        'Peso Venta (kg)': l.pesoVentaKg,
+        'Precio Venta / kg': l.precioVentaKg,
+        '% Socio': l.porcentajeSocio,
+        'Kilos Ganados': m.kilosGanados,
+        'Kilos Socio': m.kilosSocio,
+        'Kilos Finca': m.kilosFinca,
+        'Valor Bruto Socio': m.valorBrutoSocio,
+        Deducciones: m.deducciones,
+        'Neto a Pagar Socio': m.netoPagarSocio,
+        'Pagos Realizados': m.pagosRealizados,
+        'Saldo Pendiente': m.saldoPendiente,
+        Observaciones: l.observaciones ?? '',
+      };
+    });
+  } else if (section === 'pesajes') {
+    rows = state.pesajes.map((p) => {
+      const pesoBase = getPesoBasePesaje(
+        p,
+        lotePropioMap,
+        animalMap,
+        loteAumentoMap
+      );
+      return {
+        Linea:
+          p.linea === 'propio'
+            ? 'Ganado Propio / Familia'
+            : 'Ganado al Aumento',
+        'ID Pesaje': p.id,
+        Lote: p.loteId,
+        'Arete / Animal': p.animalId ?? '',
+        Fecha: p.fecha,
+        Cabezas: p.cabezasPesadas,
+        'Peso Registrado (kg)': p.pesoTotalKg,
+        'Peso Base (kg)': pesoBase,
+        'Kilos Ganados Acum.': Number((p.pesoTotalKg - pesoBase).toFixed(1)),
+        Observaciones: p.observaciones ?? '',
+      };
+    });
+  } else if (section === 'sanidad') {
+    rows = state.sanidadGastos.map((s) => {
+      const ownerId = resolveSanidadOwnerId(
+        s,
+        state.lotesPropios,
+        state.lotesAumento
+      );
+      const ownerName =
+        s.linea === 'propio'
+          ? integranteMap.get(ownerId ?? '')?.nombre ?? ownerId ?? ''
+          : s.linea === 'aumento'
+          ? socioMap.get(ownerId ?? '')?.nombre ?? ownerId ?? ''
+          : 'General / Finca';
+      return {
+        'ID Registro': s.id,
+        Fecha: s.fecha,
+        Linea: getLineaGastoLabel(s.linea),
+        'ID Integrante / Socio': ownerId ?? '',
+        'Integrante / Socio': ownerName,
+        Lote: s.loteId === SIN_LOTE_ID ? 'Sin lote específico' : s.loteId,
+        'Animal / Arete': s.animalId ?? '',
+        'Rubro / Categoria': s.tipo,
+        'Producto / Detalle': s.productoDetalle,
+        Cabezas: s.cabezasTratadas,
+        'Proxima Aplicacion': s.proximaAplicacion ?? '',
+        'Valor / Monto': s.costoTotal,
+        'Medio de Pago': s.medioPago ?? 'Efectivo / Caja',
+        Observaciones: s.observaciones ?? '',
+      };
+    });
+  } else {
+    const resumen = calcResumenPorIntegrante(
+      state.integrantes,
+      state.lotesPropios,
+      state.animalesPropios,
+      state.sanidadGastos
+    );
+    rows = resumen.map((r) => ({
+      ID: r.id,
+      Nombre: r.nombre,
+      'Tipo / Parentesco': r.tipoParentesco,
+      Lotes: r.lotes,
+      'Cabezas Activas': r.cabezasActivas,
+      'Cabezas Vendidas': r.cabezasVendidas,
+      'Kilos de Ingreso': r.kilosIngreso,
+      'Costo Puesto': r.costoPuesto,
+      'Gastos / Sanidad': r.gastosSanidad,
+      'Ingreso por Venta': r.ingresoVenta,
+      'Utilidad Neta': r.utilidadNeta,
+    }));
+  }
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const csv = XLSX.utils.sheet_to_csv(ws);
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName =
+    section === 'sanidad'
+      ? `Hotel_Ganadero_Gastos_Sanidad_${datePart}.csv`
+      : `Hotel_Ganadero_${label}_${datePart}.csv`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return fileName;
+}
+
+function parsePropioSheetRows(
+  rows: Array<Record<string, unknown>>,
+  warnings: string[]
+): { integrantes: Integrante[]; lotes: LotePropio[] } {
+  const integrantesMap = new Map<string, Integrante>();
+  const lotes: LotePropio[] = [];
+
+  rows.forEach((row, idx) => {
+    const integranteIdRaw = String(
+      getField(row, ['ID Integrante', 'Integrante ID', 'ID_Integrante', 'ID']) ??
+        ''
+    ).trim();
+    const nombreIntegranteRaw = String(
+      getField(row, [
+        'Nombre Integrante',
+        'Integrante',
+        'Nombre',
+        'Propietario',
+      ]) ?? ''
+    ).trim();
+    const tipoParentescoRaw = String(
+      getField(row, ['Tipo / Parentesco', 'Tipo', 'Parentesco']) ?? 'Propio'
+    ).trim();
+    const loteIdRaw = String(
+      getField(row, ['ID Lote', 'Lote', 'Codigo Lote']) ?? ''
+    ).trim();
+
+    if (!integranteIdRaw && !nombreIntegranteRaw && !loteIdRaw) {
+      return;
+    }
+
+    const integId =
+      integranteIdRaw ||
+      `INT-${String(integrantesMap.size + 1).padStart(2, '0')}`;
+    if (!integrantesMap.has(integId)) {
+      integrantesMap.set(integId, {
+        id: integId,
+        nombre: nombreIntegranteRaw || `Integrante ${integId}`,
+        tipoParentesco: tipoParentescoRaw || 'Propio',
+        creadoEn: parseExcelDate(getField(row, ['Fecha Compra', 'Fecha'])),
+      });
+    }
+
+    const cabezas = Math.max(
+      0,
+      Math.round(parseLocalizedNumber(getField(row, ['Cabezas', 'Cantidad'])))
+    );
+    const pesoTotalKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, [
+          'Peso Total (kg)',
+          'Peso Total',
+          'Peso kg',
+          'Kilos',
+          'Peso',
+        ])
+      )
+    );
+    const precioKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, ['Precio / kg', 'Precio/kg', 'Precio kg', 'Precio'])
+      )
+    );
+    const fleteComision = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, [
+          'Flete / Comision',
+          'Flete/Comision',
+          'Flete',
+          'Comision',
+        ])
+      )
+    );
+    const costoRaw = parseLocalizedNumber(
+      getField(row, ['Costo Total Puesto', 'Costo Puesto', 'Costo Total']),
+      -1
+    );
+    const costoTotalPuesto =
+      costoRaw >= 0
+        ? Math.round(costoRaw)
+        : calcCostoPuesto(pesoTotalKg, precioKg, fleteComision);
+    const cabezasVendidas = Math.max(
+      0,
+      Math.round(
+        parseLocalizedNumber(getField(row, ['Cabezas Vendidas', 'Vendidas']))
+      )
+    );
+    const ingresoNetoVenta = Math.max(
+      0,
+      Math.round(
+        parseLocalizedNumber(
+          getField(row, ['Ingreso Neto Venta', 'Ingreso Venta', 'Venta Neta'])
+        )
+      )
+    );
+
+    if (loteIdRaw || cabezas > 0 || pesoTotalKg > 0 || costoTotalPuesto > 0) {
+      const loteId =
+        loteIdRaw || `Lote-${String(lotes.length + 1).padStart(2, '0')}`;
+      if (cabezasVendidas > cabezas && cabezas > 0) {
+        warnings.push(
+          `Fila ${idx + 2} (Lote ${loteId}): Cabezas vendidas (${cabezasVendidas}) supera cabezas compradas (${cabezas}).`
+        );
+      }
+      lotes.push({
+        id: loteId,
+        integranteId: integId,
+        fechaCompra: parseExcelDate(getField(row, ['Fecha Compra', 'Fecha'])),
+        proveedor:
+          String(getField(row, ['Proveedor']) ?? 'Sin especificar').trim() ||
+          'Sin especificar',
+        categoria:
+          String(
+            getField(row, ['Categoria', 'Tipo Ganado']) ?? 'Novillos Levante'
+          ).trim() || 'Novillos Levante',
+        cabezas,
+        pesoTotalKg,
+        precioKg,
+        fleteComision,
+        costoTotalPuesto,
+        cabezasVendidas,
+        ingresoNetoVenta,
+        fechaVenta:
+          String(getField(row, ['Fecha Venta']) ?? '').trim() || undefined,
+        comprador:
+          String(getField(row, ['Comprador']) ?? '').trim() || undefined,
+        observaciones:
+          String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+          undefined,
+      });
+    }
+  });
+
+  return {
+    integrantes: Array.from(integrantesMap.values()),
+    lotes,
+  };
+}
+
+function parseAnimalesSheetRows(
+  rows: Array<Record<string, unknown>>
+): AnimalPropio[] {
+  const animales: AnimalPropio[] = [];
+  rows.forEach((row, idx) => {
+    const idRaw = String(
+      getField(row, ['ID / Arete', 'Arete', 'ID Animal', 'ID']) ?? ''
+    ).trim();
+    const loteRaw = String(getField(row, ['Lote', 'ID Lote']) ?? '').trim();
+    if (!idRaw && !loteRaw) return;
+
+    const estadoRaw = String(getField(row, ['Estado']) ?? 'En Hotel').trim();
+    let estado: EstadoAnimal = 'En Hotel';
+    if (/vendid/i.test(estadoRaw)) estado = 'Vendido';
+    else if (/baja|muert|descart/i.test(estadoRaw)) estado = 'Baja';
+
+    const sexoRaw = String(getField(row, ['Sexo']) ?? 'Macho').trim();
+    let sexo: SexoAnimal = 'Macho';
+    if (/mixt/i.test(sexoRaw)) sexo = 'Mixto';
+    else if (/hembr|vac|novill[a]/i.test(sexoRaw)) sexo = 'Hembra';
+
+    animales.push({
+      id: idRaw || `ANI-${String(idx + 1).padStart(3, '0')}`,
+      loteId: loteRaw || 'Lote-01',
+      integranteId:
+        String(
+          getField(row, ['ID Integrante', 'Integrante ID']) ?? 'INT-01'
+        ).trim() || 'INT-01',
+      fechaIngreso: parseExcelDate(getField(row, ['Fecha Ingreso', 'Fecha'])),
+      raza:
+        String(getField(row, ['Raza']) ?? 'Cebú Comercial').trim() ||
+        'Cebú Comercial',
+      sexo,
+      pesoIngresoKg: Math.max(
+        0,
+        parseLocalizedNumber(
+          getField(row, ['Peso Ingreso (kg)', 'Peso Ingreso', 'Peso kg', 'Peso'])
+        )
+      ),
+      estado,
+      observaciones:
+        String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+        undefined,
+    });
+  });
+  return animales;
+}
+
+function parseAumentoSheetRows(
+  rows: Array<Record<string, unknown>>
+): { socios: SocioAumento[]; lotes: LoteAumento[] } {
+  const sociosMap = new Map<string, SocioAumento>();
+  const lotes: LoteAumento[] = [];
+
+  rows.forEach((row) => {
+    const socioIdRaw = String(
+      getField(row, ['ID Socio', 'Socio ID']) ?? ''
+    ).trim();
+    const nombreSocioRaw = String(
+      getField(row, ['Nombre Socio', 'Socio', 'Nombre']) ?? ''
+    ).trim();
+    const loteIdRaw = String(getField(row, ['ID Lote', 'Lote']) ?? '').trim();
+
+    if (!socioIdRaw && !nombreSocioRaw && !loteIdRaw) return;
+
+    const socioId =
+      socioIdRaw || `SOC-${String(sociosMap.size + 1).padStart(2, '0')}`;
+    const porcentaje = parseLocalizedNumber(
+      getField(row, ['% Socio', 'Porcentaje Socio', 'Porcentaje']),
+      50
+    );
+
+    if (!sociosMap.has(socioId)) {
+      sociosMap.set(socioId, {
+        id: socioId,
+        nombre: nombreSocioRaw || `Socio ${socioId}`,
+        contacto:
+          String(getField(row, ['Contacto', 'Telefono']) ?? '').trim() ||
+          undefined,
+        porcentajeDefault: porcentaje > 0 ? porcentaje : 50,
+        creadoEn: parseExcelDate(getField(row, ['Fecha Ingreso', 'Fecha'])),
+      });
+    }
+
+    const cabezas = Math.max(
+      0,
+      Math.round(parseLocalizedNumber(getField(row, ['Cabezas'])))
+    );
+    const pesoInicialKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, ['Peso Inicial (kg)', 'Peso Inicial', 'Peso Ingreso'])
+      )
+    );
+    const pesoVentaKg = Math.max(
+      0,
+      parseLocalizedNumber(getField(row, ['Peso Venta (kg)', 'Peso Venta']))
+    );
+    const precioVentaKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, ['Precio Venta / kg', 'Precio Venta/kg', 'Precio Venta'])
+      )
+    );
+    const deducciones = Math.max(
+      0,
+      Math.round(parseLocalizedNumber(getField(row, ['Deducciones'])))
+    );
+    const pagosRealizados = Math.max(
+      0,
+      Math.round(
+        parseLocalizedNumber(getField(row, ['Pagos Realizados', 'Pagos']))
+      )
+    );
+
+    if (loteIdRaw || cabezas > 0 || pesoInicialKg > 0 || pesoVentaKg > 0) {
+      lotes.push({
+        id: loteIdRaw || `AUM-${String(lotes.length + 1).padStart(2, '0')}`,
+        socioId,
+        fechaIngreso: parseExcelDate(getField(row, ['Fecha Ingreso', 'Fecha'])),
+        categoria:
+          String(
+            getField(row, ['Categoria', 'Tipo Ganado']) ?? 'Novillos Levante'
+          ).trim() || 'Novillos Levante',
+        descripcionLote:
+          String(
+            getField(row, ['Descripcion Lote', 'Descripcion', 'Detalle']) ??
+              'Lote al Aumento'
+          ).trim() || 'Lote al Aumento',
+        cabezas,
+        pesoInicialKg,
+        pesoVentaKg,
+        precioVentaKg,
+        porcentajeSocio: porcentaje > 0 ? porcentaje : 50,
+        deducciones,
+        pagosRealizados,
+        fechaLiquidacion:
+          String(getField(row, ['Fecha Liquidacion']) ?? '').trim() ||
+          undefined,
+        observaciones:
+          String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+          undefined,
+      });
+    }
+  });
+
+  return {
+    socios: Array.from(sociosMap.values()),
+    lotes,
+  };
+}
+
+function parsePesajesSheetRows(
+  rows: Array<Record<string, unknown>>
+): PesajeRecord[] {
+  const list: PesajeRecord[] = [];
+  rows.forEach((row, idx) => {
+    const loteId = String(getField(row, ['Lote', 'ID Lote']) ?? '').trim();
+    const idRaw = String(getField(row, ['ID Pesaje', 'ID']) ?? '').trim();
+    const peso = parseLocalizedNumber(
+      getField(row, ['Peso Registrado (kg)', 'Peso Total (kg)', 'Peso kg', 'Peso'])
+    );
+    if (!loteId && !idRaw && peso <= 0) return;
+
+    const lineaRaw = String(getField(row, ['Linea']) ?? 'propio').toLowerCase();
+    const linea: LineaNegocio = lineaRaw.includes('aumento')
+      ? 'aumento'
+      : 'propio';
+
+    list.push({
+      id: idRaw || `PES-${String(idx + 1).padStart(2, '0')}`,
+      linea,
+      loteId: loteId || 'Lote-01',
+      animalId:
+        String(getField(row, ['Arete / Animal', 'Arete', 'Animal']) ?? '').trim() ||
+        undefined,
+      fecha: parseExcelDate(getField(row, ['Fecha'])),
+      cabezasPesadas: Math.max(
+        1,
+        Math.round(parseLocalizedNumber(getField(row, ['Cabezas']), 1))
+      ),
+      pesoTotalKg: Math.max(0, peso),
+      observaciones:
+        String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+        undefined,
+    });
+  });
+  return list;
+}
+
+function parseSanidadSheetRows(
+  rows: Array<Record<string, unknown>>
+): SanidadGastoRecord[] {
+  const list: SanidadGastoRecord[] = [];
+  rows.forEach((row, idx) => {
+    const loteRaw = String(getField(row, ['Lote', 'ID Lote']) ?? '').trim();
+    const idRaw = String(getField(row, ['ID Registro', 'ID']) ?? '').trim();
+    const producto = String(
+      getField(row, ['Producto / Detalle', 'Detalle', 'Producto']) ?? ''
+    ).trim();
+    const montoRaw = parseLocalizedNumber(
+      getField(row, ['Valor / Monto', 'Costo Total', 'Costo', 'Valor', 'Monto'])
+    );
+    if (!loteRaw && !idRaw && !producto && montoRaw <= 0) return;
+
+    const lineaRaw = String(getField(row, ['Linea']) ?? 'propio').toLowerCase();
+    let linea: LineaGasto = 'propio';
+    if (lineaRaw.includes('aumento')) linea = 'aumento';
+    else if (lineaRaw.includes('general') || lineaRaw.includes('finca')) {
+      linea = 'general';
+    }
+
+    const isSinLote =
+      !loteRaw ||
+      /sin\s*lote|todo\s*el\s*lote|general/i.test(loteRaw) ||
+      loteRaw === SIN_LOTE_ID;
+    const loteId = isSinLote ? SIN_LOTE_ID : loteRaw;
+
+    const ownerIdRaw = String(
+      getField(row, [
+        'ID Integrante / Socio',
+        'ID Integrante',
+        'ID Socio',
+        'Titular ID',
+      ]) ?? ''
+    ).trim();
+
+    const animalIdRaw = String(
+      getField(row, ['Animal / Arete', 'Arete', 'Animal']) ?? ''
+    ).trim();
+
+    const proxRaw = String(
+      getField(row, ['Proxima Aplicacion', 'Refuerzo', 'Proxima']) ?? ''
+    ).trim();
+
+    list.push({
+      id: idRaw || `SAN-${String(idx + 1).padStart(2, '0')}`,
+      linea,
+      ownerId: ownerIdRaw || undefined,
+      loteId,
+      animalId: animalIdRaw || undefined,
+      fecha: parseExcelDate(getField(row, ['Fecha'])),
+      tipo:
+        String(
+          getField(row, ['Rubro / Categoria', 'Rubro', 'Categoria', 'Tipo']) ??
+            'Sanidad / Vacunas'
+        ).trim() || 'Sanidad / Vacunas',
+      productoDetalle: producto || 'Aplicación sanitaria / gasto',
+      cabezasTratadas: Math.max(
+        0,
+        Math.round(parseLocalizedNumber(getField(row, ['Cabezas']), 0))
+      ),
+      proximaAplicacion: proxRaw ? parseExcelDate(proxRaw) : undefined,
+      costoTotal: Math.max(0, Math.round(montoRaw)),
+      medioPago:
+        String(
+          getField(row, ['Medio de Pago', 'Cuenta', 'Medio Pago']) ??
+            'Efectivo / Caja'
+        ).trim() || 'Efectivo / Caja',
+      observaciones:
+        String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+        undefined,
+    });
+  });
+  return list;
+}
+
+export async function parseImportFile(
+  file: File,
+  currentState: AppDataState
+): Promise<ImportPreviewResult> {
+  const lower = file.name.toLowerCase();
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  if (lower.endsWith('.json')) {
+    try {
+      const text = await file.text();
+      const raw = JSON.parse(text);
+      const data: AppDataState = raw?.data ? raw.data : raw;
+      if (!Array.isArray(data?.integrantes) || !Array.isArray(data?.lotesPropios)) {
+        return {
+          valid: false,
+          fileName: file.name,
+          fileType: 'json',
+          integrantesCount: 0,
+          lotesPropiosCount: 0,
+          animalesPropiosCount: 0,
+          sociosAumentoCount: 0,
+          lotesAumentoCount: 0,
+          pesajesCount: 0,
+          sanidadGastosCount: 0,
+          warnings,
+          errors: [
+            'El archivo JSON no tiene la estructura válida de Hotel Ganadero.',
+          ],
+        };
+      }
+      const normalized: AppDataState = {
+        version: data.version || 'v8-pro',
+        lastSavedAt: new Date().toISOString(),
+        integrantes: data.integrantes,
+        lotesPropios: data.lotesPropios,
+        animalesPropios: Array.isArray(data.animalesPropios)
+          ? data.animalesPropios
+          : [],
+        sociosAumento: Array.isArray(data.sociosAumento)
+          ? data.sociosAumento
+          : [],
+        lotesAumento: Array.isArray(data.lotesAumento)
+          ? data.lotesAumento.map((l) => ({
+              ...l,
+              categoria: l.categoria || 'Novillos Levante',
+            }))
+          : [],
+        pesajes: Array.isArray(data.pesajes) ? data.pesajes : [],
+        sanidadGastos: Array.isArray(data.sanidadGastos)
+          ? data.sanidadGastos
+          : [],
+      };
+      return {
+        valid: true,
+        fileName: file.name,
+        fileType: 'json',
+        integrantesCount: normalized.integrantes.length,
+        lotesPropiosCount: normalized.lotesPropios.length,
+        animalesPropiosCount: normalized.animalesPropios.length,
+        sociosAumentoCount: normalized.sociosAumento.length,
+        lotesAumentoCount: normalized.lotesAumento.length,
+        pesajesCount: normalized.pesajes.length,
+        sanidadGastosCount: normalized.sanidadGastos.length,
+        warnings,
+        errors,
+        parsedState: normalized,
+      };
+    } catch {
+      return {
+        valid: false,
+        fileName: file.name,
+        fileType: 'json',
+        integrantesCount: 0,
+        lotesPropiosCount: 0,
+        animalesPropiosCount: 0,
+        sociosAumentoCount: 0,
+        lotesAumentoCount: 0,
+        pesajesCount: 0,
+        sanidadGastosCount: 0,
+        warnings,
+        errors: ['No se pudo leer el archivo JSON. Verifica que no esté dañado.'],
+      };
+    }
+  }
+
+  try {
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+    const isCsv = lower.endsWith('.csv');
+
+    if (wb.SheetNames.length === 0) {
+      return {
+        valid: false,
+        fileName: file.name,
+        fileType: isCsv ? 'csv' : 'xlsx',
+        integrantesCount: 0,
+        lotesPropiosCount: 0,
+        animalesPropiosCount: 0,
+        sociosAumentoCount: 0,
+        lotesAumentoCount: 0,
+        pesajesCount: 0,
+        sanidadGastosCount: 0,
+        warnings,
+        errors: ['El archivo no contiene hojas de cálculo legibles.'],
+      };
+    }
+
+    let integrantes: Integrante[] = [];
+    let lotesPropios: LotePropio[] = [];
+    let animalesPropios: AnimalPropio[] = [];
+    let sociosAumento: SocioAumento[] = [];
+    let lotesAumento: LoteAumento[] = [];
+    let pesajes: PesajeRecord[] = [];
+    let sanidadGastos: SanidadGastoRecord[] = [];
+
+    let foundPropioSheet = false;
+    let foundAnimalesSheet = false;
+    let foundAumentoSheet = false;
+    let foundPesajesSheet = false;
+    let foundSanidadSheet = false;
+
+    for (const sheetName of wb.SheetNames) {
+      const sheet = wb.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: '',
+      });
+      if (rows.length === 0) continue;
+
+      const normName = normalizeHeader(sheetName);
+      const headerKeys = Object.keys(rows[0]).map(normalizeHeader);
+
+      const looksLikeResumen = normName.includes('resumen');
+      const looksLikeInstrucciones = normName.includes('instruccion');
+      if (looksLikeResumen || looksLikeInstrucciones) continue;
+
+      const looksLikePesajes =
+        normName.includes('pesaje') ||
+        headerKeys.some((h) => h.includes('idpesaje') || h.includes('pesoregistrado'));
+      const looksLikeSanidad =
+        normName.includes('sanidad') ||
+        normName.includes('gasto') ||
+        headerKeys.some((h) => h.includes('productodetalle') || h.includes('idregistro'));
+      const looksLikeAnimales =
+        normName.includes('animal') ||
+        headerKeys.some((h) => h.includes('arete') || h === 'raza');
+      const looksLikeAumento =
+        normName.includes('aumento') ||
+        normName.includes('socio') ||
+        headerKeys.some((h) => h.includes('idsocio') || h.includes('kilosganados'));
+      const looksLikePropio =
+        normName.includes('propio') ||
+        normName.includes('familia') ||
+        headerKeys.some(
+          (h) =>
+            h.includes('idintegrante') ||
+            h.includes('costototalpuesto') ||
+            h.includes('proveedor')
+        );
+
+      if (looksLikePesajes) {
+        foundPesajesSheet = true;
+        pesajes = parsePesajesSheetRows(rows);
+      } else if (looksLikeSanidad) {
+        foundSanidadSheet = true;
+        sanidadGastos = parseSanidadSheetRows(rows);
+      } else if (looksLikeAnimales && !looksLikePropio) {
+        foundAnimalesSheet = true;
+        animalesPropios = parseAnimalesSheetRows(rows);
+      } else if (looksLikeAumento) {
+        foundAumentoSheet = true;
+        const res = parseAumentoSheetRows(rows);
+        sociosAumento = res.socios;
+        lotesAumento = res.lotes;
+      } else if (looksLikePropio) {
+        foundPropioSheet = true;
+        const res = parsePropioSheetRows(rows, warnings);
+        integrantes = res.integrantes;
+        lotesPropios = res.lotes;
+      }
+    }
+
+    if (
+      !foundPropioSheet &&
+      !foundAnimalesSheet &&
+      !foundAumentoSheet &&
+      !foundPesajesSheet &&
+      !foundSanidadSheet
+    ) {
+      return {
+        valid: false,
+        fileName: file.name,
+        fileType: isCsv ? 'csv' : 'xlsx',
+        integrantesCount: 0,
+        lotesPropiosCount: 0,
+        animalesPropiosCount: 0,
+        sociosAumentoCount: 0,
+        lotesAumentoCount: 0,
+        pesajesCount: 0,
+        sanidadGastosCount: 0,
+        warnings,
+        errors: [
+          'No se reconocieron columnas compatibles. Usa un archivo exportado desde la aplicación o revisa la estructura en Instrucciones.',
+        ],
+      };
+    }
+
+    const finalIntegrantes = foundPropioSheet
+      ? integrantes
+      : currentState.integrantes;
+    const finalLotesPropios = foundPropioSheet
+      ? lotesPropios
+      : currentState.lotesPropios;
+    const finalAnimales = foundAnimalesSheet
+      ? animalesPropios
+      : currentState.animalesPropios;
+    const finalSocios = foundAumentoSheet
+      ? sociosAumento
+      : currentState.sociosAumento;
+    const finalLotesAumento = foundAumentoSheet
+      ? lotesAumento
+      : currentState.lotesAumento;
+    const finalPesajes = foundPesajesSheet ? pesajes : currentState.pesajes;
+    const finalSanidad = (
+      foundSanidadSheet ? sanidadGastos : currentState.sanidadGastos
+    ).map((s) => ({
+      ...s,
+      ownerId: resolveSanidadOwnerId(s, finalLotesPropios, finalLotesAumento),
+    }));
+
+    if (!foundPropioSheet && isCsv) {
+      warnings.push(
+        'El archivo CSV corresponde a una sola sección; se conservarán los demás registros actuales.'
+      );
+    }
+
+    const parsedState: AppDataState = {
+      version: currentState.version,
+      lastSavedAt: new Date().toISOString(),
+      integrantes: finalIntegrantes,
+      lotesPropios: finalLotesPropios,
+      animalesPropios: finalAnimales,
+      sociosAumento: finalSocios,
+      lotesAumento: finalLotesAumento,
+      pesajes: finalPesajes,
+      sanidadGastos: finalSanidad,
+    };
+
+    return {
+      valid: true,
+      fileName: file.name,
+      fileType: isCsv ? 'csv' : 'xlsx',
+      integrantesCount: finalIntegrantes.length,
+      lotesPropiosCount: finalLotesPropios.length,
+      animalesPropiosCount: finalAnimales.length,
+      sociosAumentoCount: finalSocios.length,
+      lotesAumentoCount: finalLotesAumento.length,
+      pesajesCount: finalPesajes.length,
+      sanidadGastosCount: finalSanidad.length,
+      warnings,
+      errors,
+      parsedState,
+    };
+  } catch {
+    return {
+      valid: false,
+      fileName: file.name,
+      fileType: lower.endsWith('.csv') ? 'csv' : 'xlsx',
+      integrantesCount: 0,
+      lotesPropiosCount: 0,
+      animalesPropiosCount: 0,
+      sociosAumentoCount: 0,
+      lotesAumentoCount: 0,
+      pesajesCount: 0,
+      sanidadGastosCount: 0,
+      warnings,
+      errors: [
+        'Error al procesar el archivo Excel/CSV. Asegúrate de que sea un archivo .xlsx, .xls o .csv válido.',
+      ],
+    };
+  }
+}
