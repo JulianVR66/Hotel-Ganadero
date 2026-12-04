@@ -121,6 +121,19 @@ export interface AnimalPropio {
   observaciones?: string;
 }
 
+export interface VentaPropioPayload {
+  loteId: string;
+  modoAcumulacion: 'sumar' | 'reemplazar';
+  cabezasVendidas: number;
+  ingresoNetoVenta: number;
+  fechaVenta?: string;
+  comprador?: string;
+  observaciones?: string;
+  selectedAnimalIds: string[];
+  autoMarcarCantidad: boolean;
+  crearFichaSiNoExiste: boolean;
+}
+
 export interface SocioAumento {
   id: string; // SOC-01, SOC-02, ...
   nombre: string;

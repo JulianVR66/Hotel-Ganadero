@@ -25,6 +25,7 @@ import {
   PesajeRecord,
   SanidadGastoRecord,
   SexoAnimal,
+  VentaPropioPayload,
 } from '../types/cattle';
 import {
   calcCostoPuesto,
@@ -58,6 +59,7 @@ interface GanadoPropioViewProps {
   onDeleteAnimal: (id: string) => void;
   onUpdateAnimalEstado: (id: string, estado: EstadoAnimal) => void;
   onUpdateAnimalSexo: (id: string, sexo: SexoAnimal) => void;
+  onRegisterVenta: (payload: VentaPropioPayload) => void;
   onSavePesaje: (pesaje: PesajeRecord, isNew: boolean) => void;
   onDeletePesaje: (id: string) => void;
   onSaveSanidad: (record: SanidadGastoRecord, isNew: boolean) => void;
@@ -82,6 +84,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
   onDeleteAnimal,
   onUpdateAnimalEstado,
   onUpdateAnimalSexo,
+  onRegisterVenta,
   onSavePesaje,
   onDeletePesaje,
   onSaveSanidad,
@@ -110,7 +113,14 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
   } | null>(null);
 
   const [ventaModal, setVentaModal] = useState<{
-    lote: LotePropio;
+    integranteId: string;
+    loteId: string;
+    animalMode: 'single' | 'manual' | 'batch';
+    selectedAnimalId: string;
+    manualAnimalId: string;
+    batchSelectedIds: string[];
+    crearFichaSiNoExiste: boolean;
+    modoAcumulacion: 'sumar' | 'reemplazar';
     cabezasVendidas: number;
     ingresoNetoVenta: number;
     fechaVenta: string;
@@ -377,16 +387,56 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
     });
   };
 
-  const openVentaModal = (lote: LotePropio) => {
-    setVentaModal({
-      lote,
-      cabezasVendidas: lote.cabezasVendidas || lote.cabezas,
-      ingresoNetoVenta: lote.ingresoNetoVenta || 0,
-      fechaVenta: lote.fechaVenta || new Date().toISOString().slice(0, 10),
-      comprador: lote.comprador || '',
-      observaciones: lote.observaciones || '',
+  const buildVentaDefaultsForLot = (targetLot: LotePropio) => {
+    const lotAnimals = animalesPropios.filter((a) => a.loteId === targetLot.id);
+    const available = lotAnimals.filter((a) => a.estado === 'En Hotel');
+    const hasAvailable = available.length > 0;
+    const disponibles = Math.max(0, targetLot.cabezas - targetLot.cabezasVendidas);
+    const fullySold = disponibles === 0 && targetLot.cabezasVendidas > 0;
+
+    return {
+      integranteId: targetLot.integranteId,
+      loteId: targetLot.id,
+      animalMode: hasAvailable ? ('single' as const) : ('batch' as const),
+      selectedAnimalId: hasAvailable ? available[0].id : '',
+      manualAnimalId: '',
+      batchSelectedIds: [] as string[],
+      crearFichaSiNoExiste: true,
+      modoAcumulacion: fullySold ? ('reemplazar' as const) : ('sumar' as const),
+      cabezasVendidas: fullySold
+        ? targetLot.cabezasVendidas
+        : hasAvailable
+        ? 1
+        : disponibles,
+      ingresoNetoVenta: fullySold ? targetLot.ingresoNetoVenta : 0,
+      fechaVenta:
+        (fullySold && targetLot.fechaVenta) ||
+        new Date().toISOString().slice(0, 10),
+      comprador: targetLot.comprador || '',
+      observaciones: targetLot.observaciones || '',
       marcarAnimalesVendidos: true,
-    });
+    };
+  };
+
+  const openVentaModal = (lote?: LotePropio) => {
+    let targetLot = lote;
+    if (!targetLot) {
+      const preferredInteg =
+        selectedIntegranteId !== 'ALL'
+          ? selectedIntegranteId
+          : integrantes[0]?.id;
+      const lotsByInteg = preferredInteg
+        ? lotesPropios.filter((l) => l.integranteId === preferredInteg)
+        : lotesPropios;
+      if (filterLoteId !== 'ALL') {
+        targetLot = lotesPropios.find((l) => l.id === filterLoteId);
+      }
+      if (!targetLot) {
+        targetLot = lotsByInteg[0] ?? lotesPropios[0];
+      }
+    }
+    if (!targetLot) return;
+    setVentaModal(buildVentaDefaultsForLot(targetLot));
   };
 
   const openNewAnimal = () => {
@@ -721,6 +771,18 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
 
             {(subTab === 'lotes' || subTab === 'animales') && (
               <div className="flex flex-wrap items-center gap-2">
+                {subTab === 'lotes' && (
+                  <button
+                    type="button"
+                    onClick={() => openVentaModal()}
+                    disabled={lotesPropios.length === 0}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md bg-[#40916C] hover:bg-[#2D6A4F] disabled:opacity-50 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <DollarSign className="w-3.5 h-3.5" />
+                    <span>Registrar Venta</span>
+                  </button>
+                )}
+
                 {subTab === 'animales' && (
                   <button
                     type="button"
@@ -1726,217 +1788,663 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
         </div>
       )}
 
-      {/* Modal Registrar Venta Lote Propio */}
-      {ventaModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md bg-white rounded-lg border border-[#D4DFD7] shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 bg-[#1B4332] text-white">
-              <h2 className="text-sm font-semibold">
-                Registrar Venta — {ventaModal.lote.id}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setVentaModal(null)}
-                className="p-1 rounded text-[#D8F3DC] hover:bg-[#265A43] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const updatedLote: LotePropio = {
-                  ...ventaModal.lote,
-                  cabezasVendidas: Math.min(
-                    ventaModal.lote.cabezas,
-                    Math.max(0, ventaModal.cabezasVendidas)
-                  ),
-                  ingresoNetoVenta: Math.max(0, ventaModal.ingresoNetoVenta),
-                  fechaVenta: ventaModal.fechaVenta || undefined,
-                  comprador: ventaModal.comprador.trim() || undefined,
-                  observaciones: ventaModal.observaciones.trim() || undefined,
-                };
-                onSaveLote(updatedLote, false);
+      {/* Modal Registrar Venta Lote Propio con desplegables dinámicos (Persona -> Lote -> ID/Arete) */}
+      {ventaModal && (() => {
+        const lotsForSelectedInteg = lotesPropios.filter(
+          (l) => l.integranteId === ventaModal.integranteId
+        );
+        const currentLot =
+          lotsForSelectedInteg.find((l) => l.id === ventaModal.loteId) ??
+          lotsForSelectedInteg[0] ??
+          lotesPropios[0];
 
-                if (
-                  ventaModal.marcarAnimalesVendidos &&
-                  updatedLote.cabezasVendidas > 0
-                ) {
-                  const lotAnimals = animalesPropios.filter(
-                    (a) => a.loteId === updatedLote.id
-                  );
-                  const alreadySold = lotAnimals.filter(
-                    (a) => a.estado === 'Vendido'
-                  ).length;
-                  const toMark = Math.max(
-                    0,
-                    updatedLote.cabezasVendidas - alreadySold
-                  );
-                  const available = lotAnimals.filter(
-                    (a) => a.estado === 'En Hotel'
-                  );
-                  for (let i = 0; i < Math.min(toMark, available.length); i++) {
-                    onUpdateAnimalEstado(available[i].id, 'Vendido');
-                  }
-                }
-                setVentaModal(null);
-              }}
-              className="p-5 space-y-4 text-sm"
-            >
-              <div className="p-3 rounded-md bg-[#F7FAF8] border border-[#E4EBE6] text-xs space-y-1 tabular-nums">
-                <div className="flex justify-between">
-                  <span className="text-[#52665A]">Cabezas del lote:</span>
-                  <strong className="text-[#111C16]">
-                    {ventaModal.lote.cabezas} cab.
-                  </strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#52665A]">Costo Puesto del lote:</span>
-                  <strong className="text-[#1B4332] font-mono">
-                    {formatCurrency(ventaModal.lote.costoTotalPuesto)}
-                  </strong>
-                </div>
+        if (!currentLot) return null;
+
+        const lotAnimals = animalesPropios.filter(
+          (a) => a.loteId === currentLot.id
+        );
+        const enHotelAnimals = lotAnimals.filter(
+          (a) => a.estado === 'En Hotel'
+        );
+        const soldOrBajaAnimals = lotAnimals.filter(
+          (a) => a.estado !== 'En Hotel'
+        );
+
+        const selectAnimalValue =
+          ventaModal.animalMode === 'batch'
+            ? '__BATCH__'
+            : ventaModal.animalMode === 'manual'
+            ? '__MANUAL__'
+            : ventaModal.selectedAnimalId || '__BATCH__';
+
+        const matchedSingleAnimal =
+          ventaModal.animalMode === 'single'
+            ? lotAnimals.find((a) => a.id === ventaModal.selectedAnimalId)
+            : ventaModal.animalMode === 'manual' && ventaModal.manualAnimalId.trim()
+            ? lotAnimals.find(
+                (a) =>
+                  a.id.toLowerCase() ===
+                  ventaModal.manualAnimalId.trim().toLowerCase()
+              )
+            : undefined;
+
+        const projectedCabezas =
+          ventaModal.modoAcumulacion === 'sumar'
+            ? Math.min(
+                currentLot.cabezas,
+                currentLot.cabezasVendidas + ventaModal.cabezasVendidas
+              )
+            : Math.min(currentLot.cabezas, ventaModal.cabezasVendidas);
+
+        const projectedIngreso =
+          ventaModal.modoAcumulacion === 'sumar'
+            ? currentLot.ingresoNetoVenta + ventaModal.ingresoNetoVenta
+            : ventaModal.ingresoNetoVenta;
+
+        const projectedUtilidad = projectedIngreso - currentLot.costoTotalPuesto;
+        const disponiblesLote = Math.max(
+          0,
+          currentLot.cabezas - currentLot.cabezasVendidas
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-lg bg-white rounded-lg border border-[#D4DFD7] shadow-xl overflow-hidden max-h-[92vh] flex flex-col">
+              <div className="flex items-center justify-between px-5 py-3.5 bg-[#1B4332] text-white shrink-0">
+                <h2 className="text-sm font-semibold">
+                  Registrar Venta — {currentLot.id}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setVentaModal(null)}
+                  className="p-1 rounded text-[#D8F3DC] hover:bg-[#265A43] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const selectedIds: string[] = [];
+                  if (
+                    ventaModal.animalMode === 'single' &&
+                    ventaModal.selectedAnimalId.trim()
+                  ) {
+                    selectedIds.push(ventaModal.selectedAnimalId.trim());
+                  } else if (
+                    ventaModal.animalMode === 'manual' &&
+                    ventaModal.manualAnimalId.trim()
+                  ) {
+                    selectedIds.push(ventaModal.manualAnimalId.trim());
+                  } else if (
+                    ventaModal.animalMode === 'batch' &&
+                    ventaModal.batchSelectedIds.length > 0
+                  ) {
+                    selectedIds.push(...ventaModal.batchSelectedIds);
+                  }
 
-              <div className="grid grid-cols-2 gap-3">
+                  onRegisterVenta({
+                    loteId: currentLot.id,
+                    modoAcumulacion: ventaModal.modoAcumulacion,
+                    cabezasVendidas: Math.max(0, ventaModal.cabezasVendidas),
+                    ingresoNetoVenta: Math.max(0, ventaModal.ingresoNetoVenta),
+                    fechaVenta: ventaModal.fechaVenta || undefined,
+                    comprador: ventaModal.comprador.trim() || undefined,
+                    observaciones: ventaModal.observaciones.trim() || undefined,
+                    selectedAnimalIds: selectedIds,
+                    autoMarcarCantidad:
+                      ventaModal.animalMode === 'batch' &&
+                      ventaModal.marcarAnimalesVendidos,
+                    crearFichaSiNoExiste:
+                      ventaModal.animalMode === 'manual' &&
+                      ventaModal.crearFichaSiNoExiste,
+                  });
+                  setVentaModal(null);
+                }}
+                className="p-5 space-y-4 text-sm overflow-y-auto"
+              >
+                {/* Selector de Persona / Integrante */}
+                <div>
+                  <label
+                    htmlFor="venta-integrante-select"
+                    className="block text-xs font-semibold text-[#1B4332] mb-1"
+                  >
+                    Persona / Integrante Registrado *
+                  </label>
+                  <select
+                    id="venta-integrante-select"
+                    value={ventaModal.integranteId}
+                    onChange={(e) => {
+                      const nextIntegId = e.target.value;
+                      const nextLots = lotesPropios.filter(
+                        (l) => l.integranteId === nextIntegId
+                      );
+                      const nextLot = nextLots[0];
+                      if (nextLot) {
+                        const defaults = buildVentaDefaultsForLot(nextLot);
+                        setVentaModal({
+                          ...ventaModal,
+                          ...defaults,
+                          fechaVenta: ventaModal.fechaVenta,
+                          ingresoNetoVenta: ventaModal.ingresoNetoVenta,
+                        });
+                      } else {
+                        setVentaModal({
+                          ...ventaModal,
+                          integranteId: nextIntegId,
+                          loteId: '',
+                          selectedAnimalId: '',
+                          batchSelectedIds: [],
+                        });
+                      }
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#40916C]"
+                  >
+                    {integrantes.map((integ) => {
+                      const countLots = lotesPropios.filter(
+                        (l) => l.integranteId === integ.id
+                      ).length;
+                      return (
+                        <option
+                          key={integ.id}
+                          value={integ.id}
+                          disabled={countLots === 0}
+                        >
+                          {integ.id} — {integ.nombre} ({countLots}{' '}
+                          {countLots === 1 ? 'lote' : 'lotes'})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Dos casillas dinámicas desplegables: Lote de la persona + ID / Arete */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="venta-lote-select"
+                      className="block text-xs font-semibold text-[#1B4332] mb-1"
+                    >
+                      1. Lote de la persona *
+                    </label>
+                    <select
+                      id="venta-lote-select"
+                      value={currentLot.id}
+                      onChange={(e) => {
+                        const chosenLot = lotsForSelectedInteg.find(
+                          (l) => l.id === e.target.value
+                        );
+                        if (!chosenLot) return;
+                        const defaults = buildVentaDefaultsForLot(chosenLot);
+                        setVentaModal({
+                          ...ventaModal,
+                          ...defaults,
+                          fechaVenta: ventaModal.fechaVenta,
+                          ingresoNetoVenta: ventaModal.ingresoNetoVenta,
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#40916C]"
+                    >
+                      {lotsForSelectedInteg.map((l) => {
+                        const disp = Math.max(0, l.cabezas - l.cabezasVendidas);
+                        return (
+                          <option key={l.id} value={l.id}>
+                            {l.id} · {l.categoria} ({disp}/{l.cabezas} disp.)
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="venta-animal-select"
+                      className="block text-xs font-semibold text-[#1B4332] mb-1"
+                    >
+                      2. ID / Arete del animal *
+                    </label>
+                    <select
+                      id="venta-animal-select"
+                      value={selectAnimalValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__BATCH__') {
+                          setVentaModal({
+                            ...ventaModal,
+                            animalMode: 'batch',
+                            selectedAnimalId: '',
+                            manualAnimalId: '',
+                            cabezasVendidas: Math.max(
+                              1,
+                              currentLot.cabezas - currentLot.cabezasVendidas
+                            ),
+                          });
+                        } else if (val === '__MANUAL__') {
+                          setVentaModal({
+                            ...ventaModal,
+                            animalMode: 'manual',
+                            selectedAnimalId: '',
+                            batchSelectedIds: [],
+                            cabezasVendidas: 1,
+                            modoAcumulacion: 'sumar',
+                          });
+                        } else {
+                          setVentaModal({
+                            ...ventaModal,
+                            animalMode: 'single',
+                            selectedAnimalId: val,
+                            manualAnimalId: '',
+                            batchSelectedIds: [],
+                            cabezasVendidas: 1,
+                            modoAcumulacion: 'sumar',
+                          });
+                        }
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#40916C]"
+                    >
+                      {enHotelAnimals.length > 0 && (
+                        <optgroup
+                          label={`Disponibles En Hotel (${enHotelAnimals.length})`}
+                        >
+                          {enHotelAnimals.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.id} · {a.raza} · {a.pesoIngresoKg} kg
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Otras opciones de venta">
+                        <option value="__MANUAL__">
+                          Escribir ID / Arete manualmente...
+                        </option>
+                        <option value="__BATCH__">
+                          Todo el lote / Varios por cantidad
+                        </option>
+                      </optgroup>
+                      {soldOrBajaAnimals.length > 0 && (
+                        <optgroup
+                          label={`Ya vendidos / Baja (${soldOrBajaAnimals.length})`}
+                        >
+                          {soldOrBajaAnimals.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.id} · {a.raza} [{a.estado}]
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Campo libre cuando elige escribir ID / Arete manualmente */}
+                {ventaModal.animalMode === 'manual' && (
+                  <div className="p-3 rounded-md bg-[#F7FBF8] border border-[#B7E4C7] space-y-2">
+                    <label
+                      htmlFor="venta-manual-arete"
+                      className="block text-xs font-semibold text-[#1B4332]"
+                    >
+                      Escribe el ID o Arete del animal vendido *
+                    </label>
+                    <input
+                      id="venta-manual-arete"
+                      type="text"
+                      required
+                      list="venta-aretes-sugeridos"
+                      value={ventaModal.manualAnimalId}
+                      onChange={(e) =>
+                        setVentaModal({
+                          ...ventaModal,
+                          manualAnimalId: e.target.value,
+                        })
+                      }
+                      placeholder={`Ej: ${currentLot.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 4)}-01`}
+                      className="w-full px-3 py-2 text-sm font-mono border border-[#40916C] rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#40916C]"
+                    />
+                    <datalist id="venta-aretes-sugeridos">
+                      {lotAnimals.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.raza} ({a.estado})
+                        </option>
+                      ))}
+                    </datalist>
+                    {!matchedSingleAnimal &&
+                      ventaModal.manualAnimalId.trim() !== '' && (
+                        <label className="flex items-center gap-2 text-xs text-[#3C5145] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={ventaModal.crearFichaSiNoExiste}
+                            onChange={(e) =>
+                              setVentaModal({
+                                ...ventaModal,
+                                crearFichaSiNoExiste: e.target.checked,
+                              })
+                            }
+                          />
+                          <span>
+                            Si este arete no tiene ficha en Inventario Individual,
+                            crearlo automáticamente como <strong>Vendido</strong>.
+                          </span>
+                        </label>
+                      )}
+                  </div>
+                )}
+
+                {/* Confirmación visual del animal individual que quedará Vendido */}
+                {(ventaModal.animalMode === 'single' ||
+                  ventaModal.animalMode === 'manual') &&
+                  matchedSingleAnimal && (
+                    <div
+                      className={`p-2.5 rounded-md border text-xs ${
+                        matchedSingleAnimal.estado === 'Vendido'
+                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                          : 'bg-[#EDF7EF] border-[#B7E4C7] text-[#1B4332]'
+                      }`}
+                    >
+                      {matchedSingleAnimal.estado === 'Vendido' ? (
+                        <span>
+                          Nota: el animal{' '}
+                          <strong className="font-mono">
+                            {matchedSingleAnimal.id}
+                          </strong>{' '}
+                          ya figura como <strong>Vendido</strong> en Inventario
+                          Individual.
+                        </span>
+                      ) : (
+                        <span>
+                          Al guardar, el animal{' '}
+                          <strong className="font-mono">
+                            {matchedSingleAnimal.id}
+                          </strong>{' '}
+                          ({matchedSingleAnimal.raza},{' '}
+                          {matchedSingleAnimal.pesoIngresoKg} kg) pasará
+                          automáticamente a estado <strong>Vendido</strong> en
+                          Inventario Individual.
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                {/* Resumen actual del lote */}
+                <div className="p-3 rounded-md bg-[#F7FAF8] border border-[#E4EBE6] text-xs space-y-1 tabular-nums">
+                  <div className="flex justify-between">
+                    <span className="text-[#52665A]">
+                      Lote ({currentLot.cabezas} cab. totales):
+                    </span>
+                    <strong className="text-[#111C16]">
+                      {currentLot.cabezasVendidas} vendidas · {disponiblesLote}{' '}
+                      disponibles
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#52665A]">Costo Puesto del lote:</span>
+                    <strong className="text-[#1B4332] font-mono">
+                      {formatCurrency(currentLot.costoTotalPuesto)}
+                    </strong>
+                  </div>
+                  {currentLot.ingresoNetoVenta > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-[#52665A]">
+                        Ingreso ya acumulado en el lote:
+                      </span>
+                      <strong className="text-[#1B4332] font-mono">
+                        {formatCurrency(currentLot.ingresoNetoVenta)}
+                      </strong>
+                    </div>
+                  )}
+                </div>
+
+                {/* Modo de registro si el lote ya tiene ventas previas */}
+                {(currentLot.cabezasVendidas > 0 ||
+                  currentLot.ingresoNetoVenta > 0) && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs bg-[#FAFBF9] border border-[#E4EBE6] rounded-md px-3 py-2">
+                    <span className="font-semibold text-[#1B4332]">
+                      Modo de venta:
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#3C5145]">
+                      <input
+                        type="radio"
+                        name="modoAcumulacionVenta"
+                        checked={ventaModal.modoAcumulacion === 'sumar'}
+                        onChange={() =>
+                          setVentaModal({
+                            ...ventaModal,
+                            modoAcumulacion: 'sumar',
+                          })
+                        }
+                      />
+                      <span>Sumar al acumulado del lote</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#3C5145]">
+                      <input
+                        type="radio"
+                        name="modoAcumulacionVenta"
+                        checked={ventaModal.modoAcumulacion === 'reemplazar'}
+                        onChange={() =>
+                          setVentaModal({
+                            ...ventaModal,
+                            modoAcumulacion: 'reemplazar',
+                          })
+                        }
+                      />
+                      <span>Reemplazar total del lote</span>
+                    </label>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Cabezas en esta venta *
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={currentLot.cabezas}
+                      required
+                      value={ventaModal.cabezasVendidas}
+                      onChange={(e) =>
+                        setVentaModal({
+                          ...ventaModal,
+                          cabezasVendidas: Math.min(
+                            currentLot.cabezas,
+                            Math.max(0, Number(e.target.value) || 0)
+                          ),
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Fecha de Venta
+                    </label>
+                    <input
+                      type="date"
+                      value={ventaModal.fechaVenta}
+                      onChange={(e) =>
+                        setVentaModal({
+                          ...ventaModal,
+                          fechaVenta: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Cabezas Vendidas *
+                    Ingreso Neto de esta Venta ($) *
                   </label>
                   <input
                     type="number"
                     min={0}
-                    max={ventaModal.lote.cabezas}
                     required
-                    value={ventaModal.cabezasVendidas}
+                    value={ventaModal.ingresoNetoVenta}
                     onChange={(e) =>
                       setVentaModal({
                         ...ventaModal,
-                        cabezasVendidas: Math.min(
-                          ventaModal.lote.cabezas,
-                          Math.max(0, Number(e.target.value) || 0)
+                        ingresoNetoVenta: Math.max(
+                          0,
+                          Number(e.target.value) || 0
                         ),
                       })
                     }
-                    className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
+                    className="w-full px-3 py-2 text-sm font-mono font-semibold border border-[#CBD7CE] rounded-md"
                   />
                 </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Fecha de Venta
+                    Comprador (opcional)
                   </label>
                   <input
-                    type="date"
-                    value={ventaModal.fechaVenta}
-                    onChange={(e) =>
-                      setVentaModal({ ...ventaModal, fechaVenta: e.target.value })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                  Ingreso Neto de Venta ($) *
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={ventaModal.ingresoNetoVenta}
-                  onChange={(e) =>
-                    setVentaModal({
-                      ...ventaModal,
-                      ingresoNetoVenta: Math.max(
-                        0,
-                        Number(e.target.value) || 0
-                      ),
-                    })
-                  }
-                  className="w-full px-3 py-2 text-sm font-mono font-semibold border border-[#CBD7CE] rounded-md"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                  Comprador (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={ventaModal.comprador}
-                  onChange={(e) =>
-                    setVentaModal({ ...ventaModal, comprador: e.target.value })
-                  }
-                  placeholder="Nombre del comprador o subasta"
-                  className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
-                />
-              </div>
-
-              {animalesPropios.some((a) => a.loteId === ventaModal.lote.id) && (
-                <label className="flex items-center gap-2 text-xs text-[#3C5145] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={ventaModal.marcarAnimalesVendidos}
+                    type="text"
+                    value={ventaModal.comprador}
                     onChange={(e) =>
                       setVentaModal({
                         ...ventaModal,
-                        marcarAnimalesVendidos: e.target.checked,
+                        comprador: e.target.value,
                       })
                     }
+                    placeholder="Nombre del comprador o subasta"
+                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
                   />
-                  <span>
-                    Actualizar automáticamente fichas individuales a estado "Vendido"
-                  </span>
-                </label>
-              )}
+                </div>
 
-              <div className="p-3 rounded-md bg-[#EDF7EF] border border-[#B7E4C7] flex items-center justify-between text-xs tabular-nums">
-                <span className="font-medium text-[#1B4332]">
-                  Utilidad Neta proyectada (Ingreso - Costo Puesto):
-                </span>
-                <strong
-                  className={`font-mono text-sm ${
-                    ventaModal.ingresoNetoVenta -
-                      ventaModal.lote.costoTotalPuesto >=
-                    0
-                      ? 'text-[#1B4332]'
-                      : 'text-red-700'
-                  }`}
-                >
-                  {ventaModal.cabezasVendidas > 0 ||
-                  ventaModal.ingresoNetoVenta > 0
-                    ? formatCurrency(
-                        ventaModal.ingresoNetoVenta -
-                          ventaModal.lote.costoTotalPuesto
-                      )
-                    : '$0'}
-                </strong>
-              </div>
+                {/* Selección múltiple o automática en venta por cantidad */}
+                {ventaModal.animalMode === 'batch' && enHotelAnimals.length > 0 && (
+                  <div className="space-y-2 p-3 rounded-md bg-[#FAFBF9] border border-[#E4EBE6]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#1B4332]">
+                        Marcar aretes en Inventario Individual
+                      </span>
+                      {ventaModal.batchSelectedIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVentaModal({
+                              ...ventaModal,
+                              batchSelectedIds: [],
+                            })
+                          }
+                          className="text-[11px] text-[#40916C] hover:underline cursor-pointer"
+                        >
+                          Limpiar selección ({ventaModal.batchSelectedIds.length})
+                        </button>
+                      )}
+                    </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#E4EBE6]">
-                <button
-                  type="button"
-                  onClick={() => setVentaModal(null)}
-                  className="px-4 py-2 text-xs font-medium rounded-md border border-[#CBD7CE] text-[#3C5145] hover:bg-[#F4F7F5] cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-semibold rounded-md bg-[#40916C] hover:bg-[#2D6A4F] text-white cursor-pointer"
-                >
-                  Guardar Venta
-                </button>
-              </div>
-            </form>
+                    <div className="max-h-28 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs">
+                      {enHotelAnimals.map((a) => {
+                        const checked = ventaModal.batchSelectedIds.includes(a.id);
+                        return (
+                          <label
+                            key={a.id}
+                            className={`flex items-center gap-1.5 px-2 py-1 rounded border cursor-pointer ${
+                              checked
+                                ? 'bg-[#D8F3DC] border-[#40916C] text-[#1B4332] font-semibold'
+                                : 'bg-white border-[#CBD7CE] text-[#3C5145]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const nextIds = e.target.checked
+                                  ? [...ventaModal.batchSelectedIds, a.id]
+                                  : ventaModal.batchSelectedIds.filter(
+                                      (id) => id !== a.id
+                                    );
+                                setVentaModal({
+                                  ...ventaModal,
+                                  batchSelectedIds: nextIds,
+                                  cabezasVendidas:
+                                    nextIds.length > 0
+                                      ? nextIds.length
+                                      : ventaModal.cabezasVendidas,
+                                });
+                              }}
+                            />
+                            <span className="font-mono truncate">{a.id}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {ventaModal.batchSelectedIds.length === 0 && (
+                      <label className="flex items-center gap-2 text-xs text-[#3C5145] cursor-pointer pt-1">
+                        <input
+                          type="checkbox"
+                          checked={ventaModal.marcarAnimalesVendidos}
+                          onChange={(e) =>
+                            setVentaModal({
+                              ...ventaModal,
+                              marcarAnimalesVendidos: e.target.checked,
+                            })
+                          }
+                        />
+                        <span>
+                          Marcar automáticamente {ventaModal.cabezasVendidas}{' '}
+                          animal(es) &quot;En Hotel&quot; como &quot;Vendido&quot;
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                <div className="p-3 rounded-md bg-[#EDF7EF] border border-[#B7E4C7] space-y-1 text-xs tabular-nums">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#3C5145]">
+                      Total acumulado del lote tras guardar:
+                    </span>
+                    <strong className="font-mono text-[#1B4332]">
+                      {projectedCabezas}/{currentLot.cabezas} cab. ·{' '}
+                      {formatCurrency(projectedIngreso)}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-[#1B4332]">
+                      Utilidad Neta proyectada (Ingreso - Costo Puesto):
+                    </span>
+                    <strong
+                      className={`font-mono text-sm ${
+                        projectedUtilidad >= 0
+                          ? 'text-[#1B4332]'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {projectedCabezas > 0 || projectedIngreso > 0
+                        ? formatCurrency(projectedUtilidad)
+                        : '$0'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#E4EBE6]">
+                  <button
+                    type="button"
+                    onClick={() => setVentaModal(null)}
+                    className="px-4 py-2 text-xs font-medium rounded-md border border-[#CBD7CE] text-[#3C5145] hover:bg-[#F4F7F5] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold rounded-md bg-[#40916C] hover:bg-[#2D6A4F] text-white cursor-pointer"
+                  >
+                    Guardar Venta
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal Animal Individual con desplegables Sexo (Macho/Hembra/Mixto) y Estado */}
       {animalModal && (

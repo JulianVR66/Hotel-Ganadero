@@ -15,6 +15,7 @@ import {
   SanidadGastoRecord,
   SexoAnimal,
   SocioAumento,
+  VentaPropioPayload,
 } from './types/cattle';
 import { createInitialDataState } from './data/initialData';
 import {
@@ -349,6 +350,162 @@ export default function App() {
     );
   };
 
+  const handleRegisterVentaPropio = (payload: VentaPropioPayload) => {
+    const cleanSelectedIds = Array.from(
+      new Set(payload.selectedAnimalIds.map((id) => id.trim()).filter(Boolean))
+    );
+    const selectedLower = new Set(cleanSelectedIds.map((id) => id.toLowerCase()));
+
+    let updatedLotId = payload.loteId;
+    let markedCount = 0;
+
+    updateState((prev) => {
+      const targetLote = prev.lotesPropios.find((l) => l.id === payload.loteId);
+      if (!targetLote) return prev;
+      updatedLotId = targetLote.id;
+
+      const addedCabezas = Math.max(0, payload.cabezasVendidas);
+      const addedIngreso = Math.max(0, payload.ingresoNetoVenta);
+
+      const nextCabezasVendidas =
+        payload.modoAcumulacion === 'sumar'
+          ? Math.min(targetLote.cabezas, targetLote.cabezasVendidas + addedCabezas)
+          : Math.min(targetLote.cabezas, addedCabezas);
+
+      const nextIngresoNetoVenta =
+        payload.modoAcumulacion === 'sumar'
+          ? targetLote.ingresoNetoVenta + addedIngreso
+          : addedIngreso;
+
+      const updatedLote: LotePropio = {
+        ...targetLote,
+        cabezasVendidas: nextCabezasVendidas,
+        ingresoNetoVenta: nextIngresoNetoVenta,
+        fechaVenta: payload.fechaVenta || targetLote.fechaVenta,
+        comprador: payload.comprador?.trim() || targetLote.comprador,
+        observaciones:
+          payload.observaciones !== undefined
+            ? payload.observaciones.trim() || undefined
+            : targetLote.observaciones,
+      };
+
+      const saleTag = [
+        payload.fechaVenta ? `Vendido ${payload.fechaVenta}` : 'Vendido en lote',
+        payload.comprador?.trim() ? `Comprador: ${payload.comprador.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      const matchedLower = new Set<string>();
+      let nextAnimals = prev.animalesPropios.map((a) => {
+        if (
+          a.loteId === targetLote.id &&
+          selectedLower.has(a.id.toLowerCase())
+        ) {
+          matchedLower.add(a.id.toLowerCase());
+          if (a.estado !== 'Vendido') markedCount++;
+          const prevObs = (a.observaciones ?? '').trim();
+          const nextObs = prevObs
+            ? prevObs.includes(saleTag)
+              ? prevObs
+              : `${prevObs} | ${saleTag}`
+            : saleTag;
+          return {
+            ...a,
+            estado: 'Vendido' as EstadoAnimal,
+            observaciones: nextObs,
+          };
+        }
+        return a;
+      });
+
+      if (payload.crearFichaSiNoExiste && cleanSelectedIds.length > 0) {
+        const avgWeight = Math.round(
+          targetLote.pesoTotalKg / Math.max(1, targetLote.cabezas)
+        );
+        const existingGlobalIds = new Set(
+          nextAnimals.map((a) => a.id.toLowerCase())
+        );
+        const toAdd: AnimalPropio[] = [];
+        for (const rawId of cleanSelectedIds) {
+          if (!matchedLower.has(rawId.toLowerCase())) {
+            let finalId = rawId;
+            if (existingGlobalIds.has(finalId.toLowerCase())) {
+              finalId = `${targetLote.id}-${rawId}`;
+            }
+            existingGlobalIds.add(finalId.toLowerCase());
+            markedCount++;
+            toAdd.push({
+              id: finalId,
+              loteId: targetLote.id,
+              integranteId: targetLote.integranteId,
+              fechaIngreso: targetLote.fechaCompra,
+              raza: 'Cebú Comercial',
+              sexo: 'Macho',
+              pesoIngresoKg: avgWeight,
+              estado: 'Vendido',
+              observaciones: saleTag,
+            });
+          }
+        }
+        if (toAdd.length > 0) {
+          nextAnimals = [...nextAnimals, ...toAdd];
+        }
+      }
+
+      if (
+        cleanSelectedIds.length === 0 &&
+        payload.autoMarcarCantidad &&
+        nextCabezasVendidas > 0
+      ) {
+        const alreadySold = nextAnimals.filter(
+          (a) => a.loteId === targetLote.id && a.estado === 'Vendido'
+        ).length;
+        let remainingToMark = Math.max(0, nextCabezasVendidas - alreadySold);
+        if (remainingToMark > 0) {
+          nextAnimals = nextAnimals.map((a) => {
+            if (
+              remainingToMark > 0 &&
+              a.loteId === targetLote.id &&
+              a.estado === 'En Hotel'
+            ) {
+              remainingToMark--;
+              markedCount++;
+              const prevObs = (a.observaciones ?? '').trim();
+              const nextObs = prevObs ? `${prevObs} | ${saleTag}` : saleTag;
+              return {
+                ...a,
+                estado: 'Vendido' as EstadoAnimal,
+                observaciones: nextObs,
+              };
+            }
+            return a;
+          });
+        }
+      }
+
+      return {
+        ...prev,
+        lotesPropios: prev.lotesPropios.map((l) =>
+          l.id === targetLote.id ? updatedLote : l
+        ),
+        animalesPropios: nextAnimals,
+      };
+    },
+    cleanSelectedIds.length > 0
+      ? `Venta en ${payload.loteId} (${cleanSelectedIds.join(', ')})`
+      : `Venta en ${payload.loteId} (${payload.cabezasVendidas} cab.)`);
+
+    showToast(
+      'success',
+      cleanSelectedIds.length > 0
+        ? `Venta registrada en ${updatedLotId}. Animal(es) ${cleanSelectedIds.join(', ')} marcado(s) como Vendido.`
+        : markedCount > 0
+        ? `Venta registrada en ${updatedLotId} y ${markedCount} animal(es) marcado(s) como Vendido.`
+        : `Venta registrada en ${updatedLotId}.`
+    );
+  };
+
   // Manejadores Línea 2 — Ganado al Aumento
   const handleSaveSocio = (socio: SocioAumento, isNew: boolean) => {
     updateState(
@@ -670,6 +827,7 @@ export default function App() {
             onDeleteAnimal={handleDeleteAnimal}
             onUpdateAnimalEstado={handleUpdateAnimalEstado}
             onUpdateAnimalSexo={handleUpdateAnimalSexo}
+            onRegisterVenta={handleRegisterVentaPropio}
             onSavePesaje={handleSavePesaje}
             onDeletePesaje={handleDeletePesaje}
             onSaveSanidad={handleSaveSanidad}
