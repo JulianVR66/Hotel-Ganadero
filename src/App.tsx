@@ -42,8 +42,7 @@ import {
 import {
   CsvSection,
   ImportPreviewResult,
-  exportAllCompleteBundleZip,
-  exportAllCsvZip,
+  exportAllToSingleCsv,
   exportSectionToCsv,
   exportSectionToXlsx,
   exportToXlsx,
@@ -775,42 +774,23 @@ export default function App() {
     }
   };
 
-  const handleExportAllCsvZip = async () => {
+  const handleExportAllSingleCsv = async () => {
     try {
-      const result = await exportAllCsvZip(data);
-      if (result.cancelled || !result.saved) return;
-      void syncToDisk(data, `Exportación completa CSV (${result.fileName})`, true);
-      showToast(
-        'success',
-        result.usedPicker
-          ? `Todos los CSV guardados en la carpeta elegida: ${result.fileName}`
-          : `Todos los CSV descargados: ${result.fileName}`
-      );
-    } catch {
-      showToast('error', 'No se pudo generar el archivo ZIP con los CSV.');
-    }
-  };
-
-  const handleExportCompleteBundle = async () => {
-    try {
-      const result = await exportAllCompleteBundleZip(data);
+      const result = await exportAllToSingleCsv(data);
       if (result.cancelled || !result.saved) return;
       void syncToDisk(
         data,
-        `Exportación paquete completo (${result.fileName})`,
+        `Exportación CSV completo (${result.fileName})`,
         true
       );
       showToast(
         'success',
         result.usedPicker
-          ? `Paquete completo guardado en la carpeta elegida: ${result.fileName}`
-          : `Paquete completo descargado: ${result.fileName}`
+          ? `Archivo CSV completo guardado en la carpeta elegida: ${result.fileName}`
+          : `Archivo CSV completo descargado: ${result.fileName}`
       );
     } catch {
-      showToast(
-        'error',
-        'No se pudo generar el paquete completo de archivos para Excel.'
-      );
+      showToast('error', 'No se pudo exportar el archivo CSV completo.');
     }
   };
 
@@ -966,9 +946,8 @@ export default function App() {
         }}
         onExportXlsx={handleExportXlsx}
         onExportSectionXlsx={handleExportSectionXlsx}
+        onExportAllSingleCsv={handleExportAllSingleCsv}
         onExportCsv={handleExportCsv}
-        onExportAllCsvZip={handleExportAllCsvZip}
-        onExportCompleteBundle={handleExportCompleteBundle}
         onSelectImportFile={handleSelectImportFile}
       />
 

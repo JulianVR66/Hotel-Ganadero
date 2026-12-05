@@ -20,9 +20,8 @@ interface TopHeaderProps {
   onOpenBackupModal: () => void;
   onExportXlsx: () => void;
   onExportSectionXlsx: (section: CsvSection) => void;
+  onExportAllSingleCsv: () => void;
   onExportCsv: (section: CsvSection) => void;
-  onExportAllCsvZip: () => void;
-  onExportCompleteBundle: () => void;
   onSelectImportFile: (file: File) => void;
 }
 
@@ -43,9 +42,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenBackupModal,
   onExportXlsx,
   onExportSectionXlsx,
+  onExportAllSingleCsv,
   onExportCsv,
-  onExportAllCsvZip,
-  onExportCompleteBundle,
   onSelectImportFile,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -127,9 +125,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               counts={exportCounts}
               onExportFullXlsx={onExportXlsx}
               onExportSectionXlsx={onExportSectionXlsx}
+              onExportAllSingleCsv={onExportAllSingleCsv}
               onExportCsv={onExportCsv}
-              onExportAllCsvZip={onExportAllCsvZip}
-              onExportCompleteBundle={onExportCompleteBundle}
             />
 
             <button

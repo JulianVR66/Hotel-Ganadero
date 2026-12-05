@@ -154,14 +154,14 @@ export const InstruccionesView: React.FC<InstruccionesViewProps> = ({
         </h2>
         <p className="text-xs text-[#3C5145] leading-relaxed">
           Al hacer clic en <strong>Exportar (.xlsx / .csv)</strong> en la barra
-          superior, puedes descargar el libro completo de Excel (8 hojas), una
-          tabla individual en <code>.xlsx</code> o <code>.csv</code>, todas las
-          tablas en <code>.csv</code> o el paquete completo <strong>Todo (.zip)</strong>{' '}
-          con todos los archivos de la aplicación listos para abrir o importar en
-          Excel, eligiendo la carpeta en Windows. Si editas cualquier{' '}
-          <code>.xlsx</code> o <code>.csv</code> y lo vuelves a subir con{' '}
-          <strong>Cargar .xlsx</strong>, la aplicación valida los datos y crea
-          automáticamente un respaldo local previo antes de aplicar los cambios.
+          superior, puedes descargar el libro completo de Excel (8 hojas con
+          fórmulas reales y conexiones entre pestañas), una tabla individual en{' '}
+          <code>.xlsx</code>, o toda la información completa en un único archivo{' '}
+          <code>.csv</code> (sin carpetas comprimidas), eligiendo la carpeta en
+          Windows. Si editas cualquier archivo <code>.xlsx</code> o{' '}
+          <code>.csv</code> y lo vuelves a subir con <strong>Cargar .xlsx</strong>,
+          la aplicación valida los datos y crea automáticamente un respaldo local
+          previo antes de aplicar los cambios.
         </p>
 
         <div className="overflow-x-auto border border-[#E4EBE6] rounded-md">
