@@ -9,7 +9,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import {
-  AnimalPropio,
+  AnimalIndividualBase,
   LineaNegocio,
   PesajeRecord,
 } from '../types/cattle';
@@ -33,7 +33,7 @@ export interface LotOption {
 interface PesajesSectionProps {
   linea: LineaNegocio;
   lots: LotOption[];
-  animales?: AnimalPropio[];
+  animales?: AnimalIndividualBase[];
   allPesajes: PesajeRecord[];
   filterOwnerId: string;
   filterLoteId: string;
@@ -216,9 +216,9 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
 
   const selectedModalLot = modal ? lotMap.get(modal.form.loteId) : undefined;
   const selectedModalAnimals = useMemo(() => {
-    if (!modal || linea !== 'propio') return [];
+    if (!modal) return [];
     return animales.filter((a) => a.loteId === modal.form.loteId);
-  }, [modal, linea, animales]);
+  }, [modal, animales]);
 
   const modalPreview = useMemo(() => {
     if (!modal) return null;
@@ -345,7 +345,9 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
                     Lote / Categoría
                   </th>
                   <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                    {linea === 'propio' ? 'Integrante / Alcance' : 'Socio'}
+                    {linea === 'propio'
+                      ? 'Integrante / Alcance'
+                      : 'Socio / Alcance'}
                   </th>
                   <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                     Cab.
@@ -600,7 +602,7 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
                 </div>
               </div>
 
-              {linea === 'propio' && selectedModalAnimals.length > 0 && (
+              {selectedModalAnimals.length > 0 && (
                 <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
                     Alcance del Pesaje (Lote completo o Arete individual)

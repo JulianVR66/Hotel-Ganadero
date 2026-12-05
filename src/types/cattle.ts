@@ -122,16 +122,23 @@ export interface LotePropio {
   observaciones?: string;
 }
 
-export interface AnimalPropio {
-  id: string; // Arete / ID individual (ej. L01-01)
+export interface AnimalIndividualBase {
+  id: string;
   loteId: string;
-  integranteId: string;
   fechaIngreso: string;
   raza: string;
   sexo: SexoAnimal;
   pesoIngresoKg: number;
   estado: EstadoAnimal;
   observaciones?: string;
+}
+
+export interface AnimalPropio extends AnimalIndividualBase {
+  integranteId: string;
+}
+
+export interface AnimalAumento extends AnimalIndividualBase {
+  socioId: string;
 }
 
 export interface VentaParcialPropio {
@@ -164,6 +171,47 @@ export interface VentaPropioPayload {
   crearFichaSiNoExiste: boolean;
 }
 
+export interface VentaParcialAumento {
+  id: string; // VAUM-01, VAUM-02, ...
+  fecha: string; // YYYY-MM-DD
+  socioId: string;
+  loteId: string;
+  animalIds: string[];
+  areteDetalle: string;
+  cabezas: number;
+  pesoIngresoBaseKg: number;
+  pesoSalidaKg: number;
+  precioVentaKg: number;
+  porcentajeSocio: number;
+  kilosGanados: number;
+  kilosSocio: number;
+  kilosFinca: number;
+  valorTotalVenta: number;
+  valorBrutoSocio: number;
+  deducciones: number;
+  pagoSocio: number;
+  comprador?: string;
+  observaciones?: string;
+}
+
+export interface VentaAumentoPayload {
+  loteId: string;
+  modoAcumulacion: 'sumar' | 'reemplazar';
+  cabezasVendidas: number;
+  pesoSalidaKg: number;
+  precioVentaKg: number;
+  porcentajeSocio: number;
+  valorTotalVenta: number;
+  deducciones: number;
+  pagoSocio: number;
+  fechaVenta?: string;
+  comprador?: string;
+  observaciones?: string;
+  selectedAnimalIds: string[];
+  autoMarcarCantidad: boolean;
+  crearFichaSiNoExiste: boolean;
+}
+
 export interface SocioAumento {
   id: string; // SOC-01, SOC-02, ...
   nombre: string;
@@ -182,12 +230,16 @@ export interface LoteAumento {
   descripcionLote: string;
   cabezas: number;
   pesoInicialKg: number;
+  cabezasVendidas?: number;
+  pesoBaseVendidoKg?: number;
   pesoVentaKg: number;
   precioVentaKg: number;
+  valorBrutoSocioAcum?: number;
   porcentajeSocio: number; // Por defecto 50
   deducciones: number;
   pagosRealizados: number;
   fechaLiquidacion?: string;
+  comprador?: string;
   observaciones?: string;
 }
 
@@ -195,7 +247,7 @@ export interface PesajeRecord {
   id: string; // PES-01, PES-02, ...
   linea: LineaNegocio;
   loteId: string;
-  animalId?: string; // Opcional si el pesaje es individual (solo Línea 1)
+  animalId?: string; // Opcional si el pesaje es individual
   fecha: string; // YYYY-MM-DD
   cabezasPesadas: number;
   pesoTotalKg: number;
@@ -227,6 +279,8 @@ export interface AppDataState {
   ventasPropios: VentaParcialPropio[];
   sociosAumento: SocioAumento[];
   lotesAumento: LoteAumento[];
+  animalesAumento: AnimalAumento[];
+  ventasAumento: VentaParcialAumento[];
   pesajes: PesajeRecord[];
   sanidadGastos: SanidadGastoRecord[];
 }
@@ -250,6 +304,8 @@ export interface DiskBackupItem {
     lotesPropios: number;
     animalesPropios: number;
     lotesAumento: number;
+    animalesAumento?: number;
+    ventasAumento?: number;
     pesajes: number;
     sanidadGastos: number;
   };

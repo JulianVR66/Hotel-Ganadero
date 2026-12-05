@@ -76,7 +76,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     Lotes Propios: <strong>{preview.lotesPropiosCount}</strong>
                   </div>
                   <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
-                    Animales Individuales: <strong>{preview.animalesPropiosCount}</strong>
+                    Animales Propios: <strong>{preview.animalesPropiosCount}</strong>
+                  </div>
+                  <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
+                    Ventas Propio: <strong>{preview.ventasPropiosCount}</strong>
                   </div>
                   <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
                     Socios / Lotes Aumento:{' '}
@@ -85,14 +88,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     </strong>
                   </div>
                   <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
+                    Animales / Ventas Aumento:{' '}
+                    <strong>
+                      {preview.animalesAumentoCount} / {preview.ventasAumentoCount}
+                    </strong>
+                  </div>
+                  <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
                     Pesajes Registrados: <strong>{preview.pesajesCount}</strong>
                   </div>
                   <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
                     Gastos y Sanidad: <strong>{preview.sanidadGastosCount}</strong>
-                  </div>
-                  <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC] col-span-2">
-                    Ventas Detalladas por Arete:{' '}
-                    <strong>{preview.ventasPropiosCount}</strong>
                   </div>
                 </div>
               </div>

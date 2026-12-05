@@ -293,7 +293,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>{item.counts.animalesPropios} animales</span>
                           <span aria-hidden="true">·</span>
-                          <span>{item.counts.lotesAumento} aumento</span>
+                          <span>
+                            {item.counts.lotesAumento} aumento ({item.counts.animalesAumento ?? 0} anim.)
+                          </span>
                         </div>
                       </div>
 
@@ -367,7 +369,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>{snap.data.animalesPropios.length} animales</span>
                           <span aria-hidden="true">·</span>
-                          <span>{snap.data.lotesAumento.length} lotes aumento</span>
+                          <span>
+                            {snap.data.lotesAumento.length} lotes aumento ({snap.data.animalesAumento?.length ?? 0} anim.)
+                          </span>
                         </div>
                       </div>
 

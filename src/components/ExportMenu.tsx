@@ -13,6 +13,8 @@ export interface ExportMenuCounts {
   animales: number;
   ventas: number;
   aumentoLotes: number;
+  animalesAumento?: number;
+  ventasAumento?: number;
   pesajes: number;
   sanidad: number;
   integrantes: number;
@@ -76,18 +78,28 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
     },
     {
       value: 'animales',
-      label: 'Inventario Individual (Aretes)',
+      label: 'Inventario Individual Propio (Aretes)',
       countLabel: `${counts.animales} animales`,
     },
     {
       value: 'ventas',
-      label: 'Ventas Detalladas por Arete',
+      label: 'Ventas Detalladas Propio',
       countLabel: `${counts.ventas} ventas`,
     },
     {
       value: 'aumento',
-      label: 'Ganado al Aumento 50%',
+      label: 'Ganado al Aumento 50% (Lotes)',
       countLabel: `${counts.aumentoLotes} lotes`,
+    },
+    {
+      value: 'animales_aumento',
+      label: 'Inventario Individual Aumento',
+      countLabel: `${counts.animalesAumento ?? 0} animales`,
+    },
+    {
+      value: 'ventas_aumento',
+      label: 'Ventas Detalladas al Aumento',
+      countLabel: `${counts.ventasAumento ?? 0} ventas`,
     },
     {
       value: 'pesajes',
@@ -224,7 +236,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
             >
               <option value="all">
                 {format === 'xlsx'
-                  ? 'Libro completo — 8 hojas con fórmulas y conexiones (Recomendado)'
+                  ? 'Libro completo — 10 hojas con fórmulas y conexiones (Recomendado)'
                   : 'Todos los datos completos en un solo archivo (.csv)'}
               </option>
               {sectionOptions.map((opt) => (
@@ -240,7 +252,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
             <p className="font-semibold text-[#1B4332]">
               {format === 'xlsx'
                 ? scope === 'all'
-                  ? 'Libro .xlsx con 8 hojas enlazadas por fórmulas reales de Excel (Lotes, Ventas, Animales, Aumento, Pesajes, Sanidad, Resumen).'
+                  ? 'Libro .xlsx con 10 hojas enlazadas por fórmulas reales de Excel (Propios, Aumento, Inventarios, Ventas, Pesajes, Sanidad, Resumen).'
                   : `Hoja individual en .xlsx con fórmulas de cálculo: ${selectedOption?.label ?? ''}.`
                 : scope === 'all'
                 ? 'Un único archivo .csv (UTF-8 con tildes) con todas las secciones completas de la app listo para abrir o importar.'

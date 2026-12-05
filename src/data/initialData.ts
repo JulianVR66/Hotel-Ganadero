@@ -88,6 +88,8 @@ export function createInitialDataState(): AppDataState {
     ventasPropios: [],
     sociosAumento: [],
     lotesAumento: [],
+    animalesAumento: [],
+    ventasAumento: [],
     pesajes: [],
     sanidadGastos: [],
   };

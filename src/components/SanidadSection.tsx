@@ -9,7 +9,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import {
-  AnimalPropio,
+  AnimalIndividualBase,
   LineaNegocio,
   MEDIOS_PAGO_GASTO,
   RUBROS_GASTO_SANIDAD,
@@ -29,7 +29,7 @@ import { SanidadAlertsBanner } from './SanidadAlertsBanner';
 interface SanidadSectionProps {
   linea: LineaNegocio;
   lots: LotOption[];
-  animales?: AnimalPropio[];
+  animales?: AnimalIndividualBase[];
   allSanidadGastos: SanidadGastoRecord[];
   filterOwnerId: string;
   filterLoteId: string;
@@ -186,10 +186,10 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
   };
 
   const modalAnimals = useMemo(() => {
-    if (!modal || linea !== 'propio') return [];
+    if (!modal) return [];
     if (!modal.form.loteId || modal.form.loteId === SIN_LOTE_ID) return [];
     return animales.filter((a) => a.loteId === modal.form.loteId);
-  }, [modal, linea, animales]);
+  }, [modal, animales]);
 
   return (
     <div className="space-y-4">
@@ -512,7 +512,7 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
                 </div>
               </div>
 
-              {linea === 'propio' && modal.form.loteId !== SIN_LOTE_ID && (
+              {modal.form.loteId !== SIN_LOTE_ID && modalAnimals.length > 0 && (
                 <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
                     Animal específico (opcional)

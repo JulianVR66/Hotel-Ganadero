@@ -85,6 +85,34 @@ export type ReceiptModalData =
       saldoPendiente: number;
       gastosLote: number;
       observaciones?: string;
+    }
+  | {
+      kind: 'venta_aumento';
+      folio: string;
+      fechaVenta: string;
+      socioId: string;
+      socioNombre: string;
+      socioContacto?: string;
+      loteId: string;
+      categoria: string;
+      descripcionLote: string;
+      fechaIngreso: string;
+      areteDetalle: string;
+      cabezas: number;
+      pesoIngresoBaseKg: number;
+      pesoSalidaKg: number;
+      precioVentaKg: number;
+      porcentajeSocio: number;
+      kilosGanados: number;
+      kilosSocio: number;
+      kilosFinca: number;
+      valorTotalVenta: number;
+      valorBrutoSocio: number;
+      deducciones: number;
+      netoPagarSocio: number;
+      pagoSocio: number;
+      comprador?: string;
+      observaciones?: string;
     };
 
 interface VentaReceiptModalProps {
@@ -154,10 +182,13 @@ export const VentaReceiptModal: React.FC<VentaReceiptModalProps> = ({
                   ? 'Comprobante de Venta Individual'
                   : receipt.kind === 'lote_propio'
                   ? 'Liquidación Consolidada de Lote'
+                  : receipt.kind === 'venta_aumento'
+                  ? 'Comprobante de Venta y Reparto al Aumento'
                   : 'Liquidación de Sociedad al Aumento (50%)'}
               </h1>
               <p className="text-xs text-[#52665A] mt-1">
-                {receipt.kind === 'liquidacion_aumento'
+                {receipt.kind === 'liquidacion_aumento' ||
+                receipt.kind === 'venta_aumento'
                   ? 'Línea 2: Reparto sobre kilos ganados en sociedad.'
                   : 'Línea 1: Ganado Propio / Familia (100% independiente, sin cargos de hotel).'}
               </p>
@@ -663,6 +694,177 @@ export const VentaReceiptModal: React.FC<VentaReceiptModalProps> = ({
             );
           })()}
 
+          {receipt.kind === 'venta_aumento' && (() => {
+            const gdp =
+              receipt.pesoSalidaKg > 0 && receipt.pesoIngresoBaseKg > 0
+                ? calcGdpInfo(
+                    receipt.pesoIngresoBaseKg,
+                    receipt.pesoSalidaKg,
+                    receipt.fechaIngreso,
+                    receipt.fechaVenta,
+                    receipt.cabezas
+                  )
+                : null;
+            const saldoVenta = receipt.netoPagarSocio - receipt.pagoSocio;
+
+            return (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-[#FAFBF9] border border-[#D4DFD7] rounded-md p-4">
+                  <div className="space-y-1.5">
+                    <p>
+                      <span className="text-[#52665A]">Socio al Aumento:</span>{' '}
+                      <strong className="text-[#1B4332]">
+                        {receipt.socioId} — {receipt.socioNombre}
+                      </strong>
+                    </p>
+                    {receipt.socioContacto && (
+                      <p>
+                        <span className="text-[#52665A]">Contacto:</span>{' '}
+                        <span>{receipt.socioContacto}</span>
+                      </p>
+                    )}
+                    <p>
+                      <span className="text-[#52665A]">Lote / Categoría:</span>{' '}
+                      <strong className="font-mono">{receipt.loteId}</strong> ·{' '}
+                      {receipt.categoria}
+                    </p>
+                    <p>
+                      <span className="text-[#52665A]">Fecha ingreso base:</span>{' '}
+                      <span className="tabular-nums">{receipt.fechaIngreso}</span>
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <p>
+                      <span className="text-[#52665A]">Comprador:</span>{' '}
+                      <strong>{receipt.comprador || 'Sin especificar'}</strong>
+                    </p>
+                    <p>
+                      <span className="text-[#52665A]">ID / Aretes vendidos:</span>{' '}
+                      <strong className="font-mono text-[#1B4332]">
+                        {receipt.areteDetalle}
+                      </strong>
+                    </p>
+                    <p>
+                      <span className="text-[#52665A]">Cabezas / Reparto:</span>{' '}
+                      <strong className="font-mono">
+                        {receipt.cabezas} cab. · {receipt.porcentajeSocio}% socio
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="border border-[#D4DFD7] rounded-md overflow-hidden">
+                  <table className="w-full text-left border-collapse text-xs tabular-nums">
+                    <thead>
+                      <tr className="bg-[#EDF7EF] text-[#1B4332] border-b border-[#D4DFD7]">
+                        <th className="py-2.5 px-3 font-semibold">
+                          Concepto de Venta y Liquidación
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Detalle / Valor
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8EFEA]">
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Peso base de ingreso (ficha/lote)
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono">
+                          {formatKg(receipt.pesoIngresoBaseKg)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Peso de salida en báscula
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-semibold text-[#1B4332]">
+                          {formatKg(receipt.pesoSalidaKg)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Kilos Ganados (Socio: {formatKg(receipt.kilosSocio)} ·
+                          Finca: {formatKg(receipt.kilosFinca)})
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-semibold text-[#1B4332]">
+                          {formatKg(receipt.kilosGanados)}
+                        </td>
+                      </tr>
+                      {gdp && (
+                        <tr>
+                          <td className="py-2 px-3 text-[#3C5145]">
+                            Estadía y GDP ({gdp.dias} días)
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono">
+                            {gdp.gdpKgDia !== null
+                              ? `${gdp.gdpKgDia.toFixed(2)} kg/cab/d (${gdp.gdpGramosDia} g/d)`
+                              : '—'}
+                            {gdp.rendimientoPct !== null
+                              ? ` · ${gdp.rendimientoPct >= 0 ? '+' : ''}${gdp.rendimientoPct.toFixed(1)}%`
+                              : ''}
+                          </td>
+                        </tr>
+                      )}
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Precio Venta / kg · Valor total venta báscula
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono">
+                          {formatCurrency(receipt.precioVentaKg)} / kg ·{' '}
+                          {formatCurrency(receipt.valorTotalVenta)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Valor Bruto del Socio ({receipt.porcentajeSocio}% sobre{' '}
+                          {formatKg(receipt.kilosSocio)})
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-semibold">
+                          {formatCurrency(receipt.valorBrutoSocio)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Deducciones aplicadas en esta venta
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-red-700">
+                          -{formatCurrency(receipt.deducciones)}
+                        </td>
+                      </tr>
+                      <tr className="bg-[#EDF7EF] font-bold text-[#1B4332]">
+                        <td className="py-2.5 px-3">NETO A PAGAR AL SOCIO</td>
+                        <td className="py-2.5 px-3 text-right font-mono text-sm">
+                          {formatCurrency(receipt.netoPagarSocio)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-2 px-3 text-[#3C5145]">
+                          Abono / Pago entregado en esta operación
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono">
+                          {formatCurrency(receipt.pagoSocio)}
+                        </td>
+                      </tr>
+                      <tr className="font-bold">
+                        <td className="py-2.5 px-3 text-[#1B4332]">
+                          SALDO DE ESTA OPERACIÓN
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-mono text-sm ${
+                            saldoVenta > 0 ? 'text-amber-700' : 'text-[#1B4332]'
+                          }`}
+                        >
+                          {formatCurrency(saldoVenta)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+
           {receipt.observaciones && (
             <div className="p-3 rounded bg-[#FAFBF9] border border-[#E4EBE6] text-xs text-[#3C5145]">
               <strong className="text-[#1B4332]">Observaciones:</strong>{' '}
@@ -680,7 +882,8 @@ export const VentaReceiptModal: React.FC<VentaReceiptModalProps> = ({
             </div>
             <div className="border-t border-[#94A89B] pt-2">
               <p className="font-semibold text-[#111C16]">
-                {receipt.kind === 'liquidacion_aumento'
+                {receipt.kind === 'liquidacion_aumento' ||
+                receipt.kind === 'venta_aumento'
                   ? `Recibe Socio (${receipt.socioNombre})`
                   : `Comprador / Recibe (${receipt.comprador || '________________'})`}
               </p>

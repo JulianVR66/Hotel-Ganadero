@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import {
+  AnimalAumento,
   AnimalPropio,
   AppDataState,
   EstadoAnimal,
@@ -13,6 +14,7 @@ import {
   SanidadGastoRecord,
   SexoAnimal,
   SocioAumento,
+  VentaParcialAumento,
   VentaParcialPropio,
 } from '../types/cattle';
 import {
@@ -31,6 +33,8 @@ export type CsvSection =
   | 'animales'
   | 'ventas'
   | 'aumento'
+  | 'animales_aumento'
+  | 'ventas_aumento'
   | 'resumen'
   | 'pesajes'
   | 'sanidad';
@@ -45,6 +49,8 @@ export interface ImportPreviewResult {
   ventasPropiosCount: number;
   sociosAumentoCount: number;
   lotesAumentoCount: number;
+  animalesAumentoCount: number;
+  ventasAumentoCount: number;
   pesajesCount: number;
   sanidadGastosCount: number;
   warnings: string[];
@@ -198,13 +204,17 @@ function getPesoBasePesaje(
   p: PesajeRecord,
   lotePropioMap: Map<string, LotePropio>,
   animalMap: Map<string, AnimalPropio>,
-  loteAumentoMap: Map<string, LoteAumento>
+  loteAumentoMap: Map<string, LoteAumento>,
+  animalAumentoMap?: Map<string, AnimalAumento>
 ): number {
   if (p.linea === 'propio') {
     if (p.animalId && animalMap.has(p.animalId)) {
       return animalMap.get(p.animalId)!.pesoIngresoKg;
     }
     return lotePropioMap.get(p.loteId)?.pesoTotalKg ?? 0;
+  }
+  if (p.animalId && animalAumentoMap?.has(p.animalId)) {
+    return animalAumentoMap.get(p.animalId)!.pesoIngresoKg;
   }
   return loteAumentoMap.get(p.loteId)?.pesoInicialKg ?? 0;
 }
@@ -219,17 +229,17 @@ export function buildInstructionRows(): Array<Record<string, string>> {
         'Costo Puesto = (Peso Total kg × Precio/kg) + Flete/Comisión | Utilidad Neta (con venta) = Ingreso Neto Venta - Costo Puesto',
     },
     {
-      Seccion: 'Inventario Individual (Animales Propios)',
+      Seccion: 'Inventario Individual (Propios y Aumento)',
       Regla:
-        'Cada animal registra ID/Arete, Lote, Integrante, Fecha de ingreso, Raza, Sexo (Macho, Hembra, Mixto), Peso de ingreso (kg), Estado (En Hotel, Vendido, Baja) y Observaciones.',
-      Formula: 'Seguimiento individual conciliado con cada lote propio.',
+        'Cada animal registra ID/Arete, Lote, Titular/Socio, Fecha de ingreso, Raza, Sexo (Macho, Hembra, Mixto), Peso de ingreso (kg), Estado (En Hotel, Vendido, Baja) y Observaciones en hojas independientes por línea.',
+      Formula: 'Seguimiento individual conciliado con el peso de cada lote.',
     },
     {
       Seccion: 'Línea 2 — Ganado al Aumento (Sociedad)',
       Regla:
-        'Cada socio tiene su ID automático (SOC-01, SOC-02, ...). Reparto por defecto del 50% sobre los kilos ganados cuando Peso Venta > 0.',
+        'Cada socio tiene su ID automático (SOC-01, SOC-02, ...). Reparto por defecto del 50% sobre los kilos ganados cuando Peso Venta > 0, con inventario individual y ventas parciales totalmente aislados de Ganado Propio.',
       Formula:
-        'Kilos Ganados = Peso Venta - Peso Inicial | Kilos Socio = Kilos Ganados × % Socio | Kilos Finca = Kilos Ganados - Kilos Socio | Valor Bruto = Kilos Socio × Precio Venta/kg | Neto Pagar = Valor Bruto - Deducciones | Saldo = Neto Pagar - Pagos Realizados',
+        'Kilos Ganados = Peso Salida - Peso Base | Kilos Socio = Kilos Ganados × % Socio | Kilos Finca = Kilos Ganados - Kilos Socio | Valor Bruto = Kilos Socio × Precio Venta/kg | Neto Pagar = Valor Bruto - Deducciones | Saldo = Neto Pagar - Pagos Realizados',
     },
     {
       Seccion: 'Línea 3 — Resumen Independiente',
@@ -245,17 +255,18 @@ export function buildInstructionRows(): Array<Record<string, string>> {
         'Kilos Ganados Acumulados = Peso Registrado - Peso Base de Ingreso',
     },
     {
-      Seccion: 'Ventas_Detalle (Ventas Parciales por Arete)',
+      Seccion: 'Ventas_Detalle y Ventas_Aumento_Detalle',
       Regla:
-        'Registra el historial detallado de cada venta por persona, lote y arete(s). Al vender un arete pasa automáticamente a estado Vendido en Inventario Individual.',
-      Formula: 'Ingreso Neto = Peso Salida (kg) × Precio Venta / kg',
+        'Registran el historial detallado de cada venta parcial por arete en cada línea de negocio. Al vender un arete pasa automáticamente a estado Vendido en su respectivo Inventario Individual.',
+      Formula:
+        'Propio: Ingreso Neto = Peso Salida × Precio/kg | Aumento: Valor Bruto Socio = ((Peso Salida - Peso Base) × % Socio) × Precio/kg',
     },
     {
       Seccion: 'Respaldos y Compatibilidad Excel',
       Regla:
         'Al importar un archivo .xlsx o .csv, la aplicación crea automáticamente un respaldo local previo con fecha y hora para evitar cualquier pérdida de datos.',
       Formula:
-        'Hojas compatibles: Ganado Propio Familia, Animales Propios, Ganado al Aumento 50%, Resumen Independiente, Pesajes, Gastos_Sanidad, Ventas_Detalle, Instrucciones.',
+        'Libro de 10 hojas: Ganado Propio Familia, Animales Propios, Ganado al Aumento 50%, Animales Aumento, Resumen Independiente, Pesajes, Gastos_Sanidad, Ventas_Detalle, Ventas_Aumento_Detalle, Instrucciones.',
     },
   ];
 }
@@ -305,6 +316,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
   const socioMap = new Map(state.sociosAumento.map((s) => [s.id, s]));
   const lotePropioMap = new Map(state.lotesPropios.map((l) => [l.id, l]));
   const animalMap = new Map(state.animalesPropios.map((a) => [a.id, a]));
+  const animalAumentoMap = new Map(state.animalesAumento.map((a) => [a.id, a]));
   const loteAumentoMap = new Map(state.lotesAumento.map((l) => [l.id, l]));
 
   // Preparar filas base para conocer rangos exactos entre hojas
@@ -443,12 +455,47 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
     }
   }
 
+  const animalesAumentoRows = state.animalesAumento.map((a) => ({
+    'ID / Arete': a.id,
+    Lote: a.loteId,
+    'ID Socio': a.socioId,
+    Socio: socioMap.get(a.socioId)?.nombre ?? '',
+    'Fecha Ingreso': a.fechaIngreso,
+    Raza: a.raza,
+    Sexo: a.sexo,
+    'Peso Ingreso (kg)': a.pesoIngresoKg,
+    Estado: a.estado,
+    Observaciones: a.observaciones ?? '',
+  }));
+
+  const ventasAumentoRows = state.ventasAumento.map((v) => ({
+    'ID Venta': v.id,
+    Fecha: v.fecha,
+    'ID Socio': v.socioId,
+    'Nombre Socio': socioMap.get(v.socioId)?.nombre ?? '',
+    Lote: v.loteId,
+    'Arete / Detalle': v.areteDetalle,
+    Cabezas: v.cabezas,
+    'Peso Base (kg)': v.pesoIngresoBaseKg,
+    'Peso Salida (kg)': v.pesoSalidaKg,
+    'Precio Venta / kg': v.precioVentaKg,
+    '% Socio': v.porcentajeSocio,
+    'Kg Ganados': v.kilosGanados,
+    'Kg Socio': v.kilosSocio,
+    'Valor Bruto Socio': v.valorBrutoSocio,
+    Deducciones: v.deducciones,
+    'Pago Socio': v.pagoSocio,
+    Comprador: v.comprador ?? '',
+    Observaciones: v.observaciones ?? '',
+  }));
+
   const pesajesRows = state.pesajes.map((p) => {
     const pesoBase = getPesoBasePesaje(
       p,
       lotePropioMap,
       animalMap,
-      loteAumentoMap
+      loteAumentoMap,
+      animalAumentoMap
     );
     const propietario =
       p.linea === 'propio'
@@ -519,8 +566,10 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
   const propioEndRow = 1 + Math.max(1, lotesRows.length);
   const animalesEndRow = 1 + Math.max(1, animalesRows.length);
   const aumentoEndRow = 1 + Math.max(1, aumentoRows.length);
+  const animalesAumentoEndRow = 1 + Math.max(1, animalesAumentoRows.length);
   const sanidadEndRow = 1 + Math.max(1, sanidadRows.length);
   const ventasEndRow = 1 + Math.max(1, ventasRows.length);
+  const ventasAumentoEndRow = 1 + Math.max(1, ventasAumentoRows.length);
 
   // 1. Hoja Ganado Propio Familia (con fórmulas de flete por cabeza, peso conectado a Animales Propios y Ventas_Detalle)
   const propioSheetData: Array<Record<string, unknown>> =
@@ -853,37 +902,161 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
           },
         ];
 
+  const animalesAumentoPorLoteResumen = new Map<
+    string,
+    { count: number; sumKg: number }
+  >();
+  for (const a of state.animalesAumento) {
+    const prev = animalesAumentoPorLoteResumen.get(a.loteId) ?? {
+      count: 0,
+      sumKg: 0,
+    };
+    animalesAumentoPorLoteResumen.set(a.loteId, {
+      count: prev.count + 1,
+      sumKg: Math.round((prev.sumKg + (a.pesoIngresoKg || 0)) * 10) / 10,
+    });
+  }
+
+  const ventasAumentoPorLoteResumen = new Map<
+    string,
+    { count: number; pesoSalida: number; deducciones: number; pagoSocio: number }
+  >();
+  for (const v of state.ventasAumento) {
+    const prev = ventasAumentoPorLoteResumen.get(v.loteId) ?? {
+      count: 0,
+      pesoSalida: 0,
+      deducciones: 0,
+      pagoSocio: 0,
+    };
+    ventasAumentoPorLoteResumen.set(v.loteId, {
+      count: prev.count + 1,
+      pesoSalida: Math.round((prev.pesoSalida + (v.pesoSalidaKg || 0)) * 10) / 10,
+      deducciones: prev.deducciones + (v.deducciones || 0),
+      pagoSocio: prev.pagoSocio + (v.pagoSocio || 0),
+    });
+  }
+
   const wsAumento = XLSX.utils.json_to_sheet(aumentoSheetData);
   aumentoRows.forEach((row, idx) => {
     const r = idx + 2;
-    setFormulaCell(
-      wsAumento,
-      r,
-      13,
-      `IF(K${r}>0,MAX(0,ROUND(K${r}-J${r},1)),0)`,
-      Number(row['Kilos Ganados'] || 0)
-    );
-    setFormulaCell(
-      wsAumento,
-      r,
-      14,
-      `IF(N${r}>0,ROUND(N${r}*(M${r}/100),1),0)`,
-      Number(row['Kilos Socio'] || 0)
-    );
-    setFormulaCell(
-      wsAumento,
-      r,
-      15,
-      `IF(N${r}>0,ROUND(N${r}-O${r},1),0)`,
-      Number(row['Kilos Finca'] || 0)
-    );
-    setFormulaCell(
-      wsAumento,
-      r,
-      16,
-      `ROUND(O${r}*L${r},0)`,
-      Number(row['Valor Bruto Socio'] || 0)
-    );
+    const loteId = String(row['ID Lote'] ?? '');
+    const cachedCabezas = Number(row.Cabezas || 0);
+    const cachedPesoInicial = Number(row['Peso Inicial (kg)'] || 0);
+    const cachedPesoVenta = Number(row['Peso Venta (kg)'] || 0);
+    const cachedDeducciones = Number(row.Deducciones || 0);
+    const cachedPagos = Number(row['Pagos Realizados'] || 0);
+
+    const lotAnimStats = animalesAumentoPorLoteResumen.get(loteId);
+    const canLinkWeightToAnimales =
+      Boolean(loteId) &&
+      (!lotAnimStats ||
+        (lotAnimStats.count === cachedCabezas &&
+          Math.abs(lotAnimStats.sumKg - cachedPesoInicial) < 0.05));
+
+    if (canLinkWeightToAnimales && animalesAumentoRows.length > 0) {
+      setFormulaCell(
+        wsAumento,
+        r,
+        9,
+        `IF(D${r}="",0,IF(AND(I${r}>0,COUNTIF('Animales Aumento'!$B$2:$B$${animalesAumentoEndRow},D${r})=I${r}),SUMIF('Animales Aumento'!$B$2:$B$${animalesAumentoEndRow},D${r},'Animales Aumento'!$H$2:$H$${animalesAumentoEndRow}),${cachedPesoInicial}))`,
+        cachedPesoInicial
+      );
+    }
+
+    const vStats = ventasAumentoPorLoteResumen.get(loteId);
+    const canLinkPesoVenta =
+      Boolean(loteId) &&
+      ventasAumentoRows.length > 0 &&
+      Boolean(vStats && vStats.count > 0 && Math.abs(vStats.pesoSalida - cachedPesoVenta) < 0.05);
+
+    if (canLinkPesoVenta) {
+      setFormulaCell(
+        wsAumento,
+        r,
+        10,
+        `IF(D${r}="",0,IF(COUNTIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r})>0,SUMIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r},'Ventas_Aumento_Detalle'!$I$2:$I$${ventasAumentoEndRow}),${cachedPesoVenta}))`,
+        cachedPesoVenta
+      );
+    }
+
+    if (ventasAumentoRows.length > 0 && vStats && vStats.count > 0) {
+      setFormulaCell(
+        wsAumento,
+        r,
+        13,
+        `IF(D${r}="",0,IF(COUNTIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r})>0,SUMIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r},'Ventas_Aumento_Detalle'!$L$2:$L$${ventasAumentoEndRow}),IF(K${r}>0,MAX(0,ROUND(K${r}-J${r},1)),0)))`,
+        Number(row['Kilos Ganados'] || 0)
+      );
+      setFormulaCell(
+        wsAumento,
+        r,
+        14,
+        `IF(D${r}="",0,IF(COUNTIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r})>0,SUMIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r},'Ventas_Aumento_Detalle'!$M$2:$M$${ventasAumentoEndRow}),IF(N${r}>0,ROUND(N${r}*(M${r}/100),1),0)))`,
+        Number(row['Kilos Socio'] || 0)
+      );
+      setFormulaCell(
+        wsAumento,
+        r,
+        15,
+        `IF(N${r}>0,ROUND(N${r}-O${r},1),0)`,
+        Number(row['Kilos Finca'] || 0)
+      );
+      setFormulaCell(
+        wsAumento,
+        r,
+        16,
+        `IF(D${r}="",0,IF(COUNTIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r})>0,SUMIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r},'Ventas_Aumento_Detalle'!$N$2:$N$${ventasAumentoEndRow}),ROUND(O${r}*L${r},0)))`,
+        Number(row['Valor Bruto Socio'] || 0)
+      );
+      if (Math.abs(vStats.deducciones - cachedDeducciones) < 1) {
+        setFormulaCell(
+          wsAumento,
+          r,
+          17,
+          `IF(D${r}="",0,IF(COUNTIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r})>0,SUMIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r},'Ventas_Aumento_Detalle'!$O$2:$O$${ventasAumentoEndRow}),${cachedDeducciones}))`,
+          cachedDeducciones
+        );
+      }
+      if (Math.abs(vStats.pagoSocio - cachedPagos) < 1) {
+        setFormulaCell(
+          wsAumento,
+          r,
+          19,
+          `IF(D${r}="",0,IF(COUNTIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r})>0,SUMIF('Ventas_Aumento_Detalle'!$E$2:$E$${ventasAumentoEndRow},D${r},'Ventas_Aumento_Detalle'!$P$2:$P$${ventasAumentoEndRow}),${cachedPagos}))`,
+          cachedPagos
+        );
+      }
+    } else {
+      setFormulaCell(
+        wsAumento,
+        r,
+        13,
+        `IF(K${r}>0,MAX(0,ROUND(K${r}-J${r},1)),0)`,
+        Number(row['Kilos Ganados'] || 0)
+      );
+      setFormulaCell(
+        wsAumento,
+        r,
+        14,
+        `IF(N${r}>0,ROUND(N${r}*(M${r}/100),1),0)`,
+        Number(row['Kilos Socio'] || 0)
+      );
+      setFormulaCell(
+        wsAumento,
+        r,
+        15,
+        `IF(N${r}>0,ROUND(N${r}-O${r},1),0)`,
+        Number(row['Kilos Finca'] || 0)
+      );
+      setFormulaCell(
+        wsAumento,
+        r,
+        16,
+        `ROUND(O${r}*L${r},0)`,
+        Number(row['Valor Bruto Socio'] || 0)
+      );
+    }
+
     setFormulaCell(
       wsAumento,
       r,
@@ -951,6 +1124,58 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
     { wch: 26 },
   ];
   XLSX.utils.book_append_sheet(wb, wsAumento, 'Ganado al Aumento 50%');
+
+  // 4. Hoja Animales Aumento (conectada a Ganado al Aumento 50% por Lote y Socio)
+  const wsAnimalesAumento = XLSX.utils.json_to_sheet(
+    animalesAumentoRows.length > 0
+      ? animalesAumentoRows
+      : [
+          {
+            'ID / Arete': '',
+            Lote: '',
+            'ID Socio': '',
+            Socio: '',
+            'Fecha Ingreso': '',
+            Raza: '',
+            Sexo: '',
+            'Peso Ingreso (kg)': 0,
+            Estado: 'En Hotel',
+            Observaciones: '',
+          },
+        ]
+  );
+  animalesAumentoRows.forEach((row, idx) => {
+    const r = idx + 2;
+    const socioId = String(row['ID Socio'] ?? '');
+    const socioName = String(row.Socio ?? '');
+    setFormulaCell(
+      wsAnimalesAumento,
+      r,
+      2,
+      `IF(B${r}="","",IFERROR(INDEX('Ganado al Aumento 50%'!$A$2:$A$${aumentoEndRow},MATCH(B${r},'Ganado al Aumento 50%'!$D$2:$D$${aumentoEndRow},0)),"${escapeExcelString(socioId)}"))`,
+      socioId
+    );
+    setFormulaCell(
+      wsAnimalesAumento,
+      r,
+      3,
+      `IF(C${r}="","",IFERROR(INDEX('Ganado al Aumento 50%'!$B$2:$B$${aumentoEndRow},MATCH(C${r},'Ganado al Aumento 50%'!$A$2:$A$${aumentoEndRow},0)),"${escapeExcelString(socioName)}"))`,
+      socioName
+    );
+  });
+  wsAnimalesAumento['!cols'] = [
+    { wch: 13 },
+    { wch: 11 },
+    { wch: 11 },
+    { wch: 28 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 17 },
+    { wch: 12 },
+    { wch: 30 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsAnimalesAumento, 'Animales Aumento');
 
   // 4. Hoja Resumen Independiente (100% conectada a Propio, Animales y Gastos_Sanidad)
   const resumen = calcResumenPorIntegrante(
@@ -1134,7 +1359,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
       wsPesajes,
       r,
       8,
-      `IF(A${r}="Ganado Propio / Familia",IF(D${r}<>"",IFERROR(INDEX('Animales Propios'!$H$2:$H$${animalesEndRow},MATCH(D${r},'Animales Propios'!$A$2:$A$${animalesEndRow},0)),0),IFERROR(INDEX('Ganado Propio Familia'!$J$2:$J$${propioEndRow},MATCH(C${r},'Ganado Propio Familia'!$D$2:$D$${propioEndRow},0)),0)),IFERROR(INDEX('Ganado al Aumento 50%'!$J$2:$J$${aumentoEndRow},MATCH(C${r},'Ganado al Aumento 50%'!$D$2:$D$${aumentoEndRow},0)),0))`,
+      `IF(A${r}="Ganado Propio / Familia",IF(D${r}<>"",IFERROR(INDEX('Animales Propios'!$H$2:$H$${animalesEndRow},MATCH(D${r},'Animales Propios'!$A$2:$A$${animalesEndRow},0)),0),IFERROR(INDEX('Ganado Propio Familia'!$J$2:$J$${propioEndRow},MATCH(C${r},'Ganado Propio Familia'!$D$2:$D$${propioEndRow},0)),0)),IF(D${r}<>"",IFERROR(INDEX('Animales Aumento'!$H$2:$H$${animalesAumentoEndRow},MATCH(D${r},'Animales Aumento'!$A$2:$A$${animalesAumentoEndRow},0)),0),IFERROR(INDEX('Ganado al Aumento 50%'!$J$2:$J$${aumentoEndRow},MATCH(C${r},'Ganado al Aumento 50%'!$D$2:$D$${aumentoEndRow},0)),0)))`,
       pesoBase
     );
     setFormulaCell(wsPesajes, r, 9, `ROUND(H${r}-I${r},1)`, kilosGanados);
@@ -1339,7 +1564,161 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
   ];
   XLSX.utils.book_append_sheet(wb, wsVentas, 'Ventas_Detalle');
 
-  // 8. Hoja Instrucciones
+  // 9. Hoja Ventas_Aumento_Detalle (conectada a Ganado al Aumento 50%)
+  const ventasAumentoSheetData: Array<Record<string, unknown>> =
+    ventasAumentoRows.length > 0
+      ? [
+          ...ventasAumentoRows,
+          {
+            'ID Venta': 'TOTAL',
+            Fecha: '',
+            'ID Socio': '',
+            'Nombre Socio': 'Consolidado Ventas al Aumento',
+            Lote: '',
+            'Arete / Detalle': '',
+            Cabezas: ventasAumentoRows.reduce(
+              (s, r) => s + Number(r.Cabezas || 0),
+              0
+            ),
+            'Peso Base (kg)': ventasAumentoRows.reduce(
+              (s, r) => s + Number(r['Peso Base (kg)'] || 0),
+              0
+            ),
+            'Peso Salida (kg)': ventasAumentoRows.reduce(
+              (s, r) => s + Number(r['Peso Salida (kg)'] || 0),
+              0
+            ),
+            'Precio Venta / kg': '',
+            '% Socio': '',
+            'Kg Ganados': ventasAumentoRows.reduce(
+              (s, r) => s + Number(r['Kg Ganados'] || 0),
+              0
+            ),
+            'Kg Socio': ventasAumentoRows.reduce(
+              (s, r) => s + Number(r['Kg Socio'] || 0),
+              0
+            ),
+            'Valor Bruto Socio': ventasAumentoRows.reduce(
+              (s, r) => s + Number(r['Valor Bruto Socio'] || 0),
+              0
+            ),
+            Deducciones: ventasAumentoRows.reduce(
+              (s, r) => s + Number(r.Deducciones || 0),
+              0
+            ),
+            'Pago Socio': ventasAumentoRows.reduce(
+              (s, r) => s + Number(r['Pago Socio'] || 0),
+              0
+            ),
+            Comprador: '',
+            Observaciones: '',
+          },
+        ]
+      : [
+          {
+            'ID Venta': '',
+            Fecha: '',
+            'ID Socio': '',
+            'Nombre Socio': '',
+            Lote: '',
+            'Arete / Detalle': '',
+            Cabezas: 0,
+            'Peso Base (kg)': 0,
+            'Peso Salida (kg)': 0,
+            'Precio Venta / kg': 0,
+            '% Socio': 50,
+            'Kg Ganados': 0,
+            'Kg Socio': 0,
+            'Valor Bruto Socio': 0,
+            Deducciones: 0,
+            'Pago Socio': 0,
+            Comprador: '',
+            Observaciones: '',
+          },
+        ];
+
+  const wsVentasAumento = XLSX.utils.json_to_sheet(ventasAumentoSheetData);
+  ventasAumentoRows.forEach((row, idx) => {
+    const r = idx + 2;
+    const nombreSocio = String(row['Nombre Socio'] ?? '');
+    setFormulaCell(
+      wsVentasAumento,
+      r,
+      3,
+      `IF(C${r}="","",IFERROR(INDEX('Ganado al Aumento 50%'!$B$2:$B$${aumentoEndRow},MATCH(C${r},'Ganado al Aumento 50%'!$A$2:$A$${aumentoEndRow},0)),"${escapeExcelString(nombreSocio)}"))`,
+      nombreSocio
+    );
+    setFormulaCell(
+      wsVentasAumento,
+      r,
+      11,
+      `IF(I${r}>0,MAX(0,ROUND(I${r}-H${r},1)),0)`,
+      Number(row['Kg Ganados'] || 0)
+    );
+    setFormulaCell(
+      wsVentasAumento,
+      r,
+      12,
+      `IF(L${r}>0,ROUND(L${r}*(K${r}/100),1),0)`,
+      Number(row['Kg Socio'] || 0)
+    );
+    setFormulaCell(
+      wsVentasAumento,
+      r,
+      13,
+      `ROUND(M${r}*J${r},0)`,
+      Number(row['Valor Bruto Socio'] || 0)
+    );
+  });
+  if (ventasAumentoRows.length > 0) {
+    const totR = ventasAumentoEndRow + 1;
+    const sumCols: Array<{
+      col: number;
+      letter: string;
+      key: keyof (typeof ventasAumentoRows)[number];
+    }> = [
+      { col: 6, letter: 'G', key: 'Cabezas' },
+      { col: 7, letter: 'H', key: 'Peso Base (kg)' },
+      { col: 8, letter: 'I', key: 'Peso Salida (kg)' },
+      { col: 11, letter: 'L', key: 'Kg Ganados' },
+      { col: 12, letter: 'M', key: 'Kg Socio' },
+      { col: 13, letter: 'N', key: 'Valor Bruto Socio' },
+      { col: 14, letter: 'O', key: 'Deducciones' },
+      { col: 15, letter: 'P', key: 'Pago Socio' },
+    ];
+    for (const sc of sumCols) {
+      setFormulaCell(
+        wsVentasAumento,
+        totR,
+        sc.col,
+        `SUM(${sc.letter}2:${sc.letter}${ventasAumentoEndRow})`,
+        ventasAumentoRows.reduce((s, r) => s + Number(r[sc.key] || 0), 0)
+      );
+    }
+  }
+  wsVentasAumento['!cols'] = [
+    { wch: 12 },
+    { wch: 13 },
+    { wch: 11 },
+    { wch: 26 },
+    { wch: 11 },
+    { wch: 24 },
+    { wch: 10 },
+    { wch: 15 },
+    { wch: 16 },
+    { wch: 17 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 13 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 28 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsVentasAumento, 'Ventas_Aumento_Detalle');
+
+  // 10. Hoja Instrucciones
   const wsInstrucciones = XLSX.utils.json_to_sheet(buildInstructionRows());
   wsInstrucciones['!cols'] = [{ wch: 34 }, { wch: 68 }, { wch: 68 }];
   XLSX.utils.book_append_sheet(wb, wsInstrucciones, 'Instrucciones');
@@ -1381,6 +1760,7 @@ function buildSectionWorksheet(
   const socioMap = new Map(state.sociosAumento.map((s) => [s.id, s]));
   const lotePropioMap = new Map(state.lotesPropios.map((l) => [l.id, l]));
   const animalMap = new Map(state.animalesPropios.map((a) => [a.id, a]));
+  const animalAumentoMap = new Map(state.animalesAumento.map((a) => [a.id, a]));
   const loteAumentoMap = new Map(state.lotesAumento.map((l) => [l.id, l]));
   let rows: Array<Record<string, unknown>> = [];
   let sheetName = 'Datos';
@@ -1456,6 +1836,44 @@ function buildSectionWorksheet(
         Observaciones: l.observaciones ?? '',
       };
     });
+  } else if (section === 'animales_aumento') {
+    sheetName = 'Animales Aumento';
+    fileStem = 'Hotel_Ganadero_Inventario_Aumento';
+    rows = state.animalesAumento.map((a) => ({
+      'ID / Arete': a.id,
+      Lote: a.loteId,
+      'ID Socio': a.socioId,
+      Socio: socioMap.get(a.socioId)?.nombre ?? '',
+      'Fecha Ingreso': a.fechaIngreso,
+      Raza: a.raza,
+      Sexo: a.sexo,
+      'Peso Ingreso (kg)': a.pesoIngresoKg,
+      Estado: a.estado,
+      Observaciones: a.observaciones ?? '',
+    }));
+  } else if (section === 'ventas_aumento') {
+    sheetName = 'Ventas_Aumento_Detalle';
+    fileStem = 'Hotel_Ganadero_Ventas_Aumento';
+    rows = state.ventasAumento.map((v) => ({
+      'ID Venta': v.id,
+      Fecha: v.fecha,
+      'ID Socio': v.socioId,
+      'Nombre Socio': socioMap.get(v.socioId)?.nombre ?? '',
+      Lote: v.loteId,
+      'Arete / Detalle': v.areteDetalle,
+      Cabezas: v.cabezas,
+      'Peso Base (kg)': v.pesoIngresoBaseKg,
+      'Peso Salida (kg)': v.pesoSalidaKg,
+      'Precio Venta / kg': v.precioVentaKg,
+      '% Socio': v.porcentajeSocio,
+      'Kg Ganados': v.kilosGanados,
+      'Kg Socio': v.kilosSocio,
+      'Valor Bruto Socio': v.valorBrutoSocio,
+      Deducciones: v.deducciones,
+      'Pago Socio': v.pagoSocio,
+      Comprador: v.comprador ?? '',
+      Observaciones: v.observaciones ?? '',
+    }));
   } else if (section === 'pesajes') {
     sheetName = 'Pesajes';
     fileStem = 'Hotel_Ganadero_Pesajes';
@@ -1464,7 +1882,8 @@ function buildSectionWorksheet(
         p,
         lotePropioMap,
         animalMap,
-        loteAumentoMap
+        loteAumentoMap,
+        animalAumentoMap
       );
       return {
         Linea:
@@ -1627,6 +2046,38 @@ function buildSectionWorksheet(
       'Saldo Pendiente',
       'Observaciones',
     ],
+    animales_aumento: [
+      'ID / Arete',
+      'Lote',
+      'ID Socio',
+      'Socio',
+      'Fecha Ingreso',
+      'Raza',
+      'Sexo',
+      'Peso Ingreso (kg)',
+      'Estado',
+      'Observaciones',
+    ],
+    ventas_aumento: [
+      'ID Venta',
+      'Fecha',
+      'ID Socio',
+      'Nombre Socio',
+      'Lote',
+      'Arete / Detalle',
+      'Cabezas',
+      'Peso Base (kg)',
+      'Peso Salida (kg)',
+      'Precio Venta / kg',
+      '% Socio',
+      'Kg Ganados',
+      'Kg Socio',
+      'Valor Bruto Socio',
+      'Deducciones',
+      'Pago Socio',
+      'Comprador',
+      'Observaciones',
+    ],
     pesajes: [
       'Linea',
       'ID Pesaje',
@@ -1726,6 +2177,17 @@ export async function exportSectionToXlsx(
         setFormulaCell(ws, r, 15, `ROUND(N${r}*K${r},0)`, valBru);
         setFormulaCell(ws, r, 17, `ROUND(P${r}-Q${r},0)`, netoPag);
         setFormulaCell(ws, r, 19, `ROUND(R${r}-S${r},0)`, saldoP);
+      }
+    } else if (section === 'ventas_aumento') {
+      for (let r = 2; r <= lastRow; r++) {
+        const idV = String(ws[XLSX.utils.encode_cell({ r: r - 1, c: 0 })]?.v ?? '');
+        if (!idV) continue;
+        const kgGan = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 11 })]?.v ?? 0);
+        const kgSoc = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 12 })]?.v ?? 0);
+        const valBru = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 13 })]?.v ?? 0);
+        setFormulaCell(ws, r, 11, `IF(I${r}>0,MAX(0,ROUND(I${r}-H${r},1)),0)`, kgGan);
+        setFormulaCell(ws, r, 12, `IF(L${r}>0,ROUND(L${r}*(K${r}/100),1),0)`, kgSoc);
+        setFormulaCell(ws, r, 13, `ROUND(M${r}*J${r},0)`, valBru);
       }
     } else if (section === 'pesajes') {
       for (let r = 2; r <= lastRow; r++) {
@@ -2370,6 +2832,170 @@ function parseVentasSheetRows(
   return list;
 }
 
+function parseAnimalesAumentoSheetRows(
+  rows: Array<Record<string, unknown>>
+): AnimalAumento[] {
+  const animales: AnimalAumento[] = [];
+  rows.forEach((row, idx) => {
+    const idRaw = String(
+      getField(row, ['ID / Arete', 'Arete', 'ID Animal', 'ID']) ?? ''
+    ).trim();
+    const loteRaw = String(getField(row, ['Lote', 'ID Lote']) ?? '').trim();
+    if (/^total$/i.test(idRaw) || (!idRaw && !loteRaw)) return;
+
+    const estadoRaw = String(getField(row, ['Estado']) ?? 'En Hotel').trim();
+    let estado: EstadoAnimal = 'En Hotel';
+    if (/vendid/i.test(estadoRaw)) estado = 'Vendido';
+    else if (/baja|muert|descart/i.test(estadoRaw)) estado = 'Baja';
+
+    const sexoRaw = String(getField(row, ['Sexo']) ?? 'Macho').trim();
+    let sexo: SexoAnimal = 'Macho';
+    if (/mixt/i.test(sexoRaw)) sexo = 'Mixto';
+    else if (/hembr|vac|novill[a]/i.test(sexoRaw)) sexo = 'Hembra';
+
+    animales.push({
+      id: idRaw || `AAU-${String(idx + 1).padStart(3, '0')}`,
+      loteId: loteRaw || 'AUM-01',
+      socioId:
+        String(getField(row, ['ID Socio', 'Socio ID']) ?? 'SOC-01').trim() ||
+        'SOC-01',
+      fechaIngreso: parseExcelDate(getField(row, ['Fecha Ingreso', 'Fecha'])),
+      raza:
+        String(getField(row, ['Raza']) ?? 'Cebú Comercial').trim() ||
+        'Cebú Comercial',
+      sexo,
+      pesoIngresoKg: Math.max(
+        0,
+        parseLocalizedNumber(
+          getField(row, ['Peso Ingreso (kg)', 'Peso Ingreso', 'Peso kg', 'Peso'])
+        )
+      ),
+      estado,
+      observaciones:
+        String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+        undefined,
+    });
+  });
+  return animales;
+}
+
+function parseVentasAumentoSheetRows(
+  rows: Array<Record<string, unknown>>
+): VentaParcialAumento[] {
+  const list: VentaParcialAumento[] = [];
+  rows.forEach((row, idx) => {
+    const idRaw = String(getField(row, ['ID Venta', 'ID']) ?? '').trim();
+    const loteRaw = String(getField(row, ['Lote', 'ID Lote']) ?? '').trim();
+    const areteDetalleRaw = String(
+      getField(row, ['Arete / Detalle', 'Arete', 'Aretes', 'Detalle']) ?? ''
+    ).trim();
+    const pesoSalidaKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, ['Peso Salida (kg)', 'Peso Salida', 'Peso kg', 'Peso'])
+      )
+    );
+    const pesoIngresoBaseKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, ['Peso Base (kg)', 'Peso Base', 'Peso Inicial'])
+      )
+    );
+    const precioVentaKg = Math.max(
+      0,
+      parseLocalizedNumber(
+        getField(row, ['Precio Venta / kg', 'Precio Venta/kg', 'Precio / kg', 'Precio'])
+      )
+    );
+    const porcentajeSocio = parseLocalizedNumber(
+      getField(row, ['% Socio', 'Porcentaje Socio', 'Porcentaje']),
+      50
+    );
+
+    if (
+      /^total$/i.test(idRaw) ||
+      (!idRaw && !loteRaw && !areteDetalleRaw && pesoSalidaKg <= 0)
+    ) {
+      return;
+    }
+
+    const kilosGanadosRaw = parseLocalizedNumber(
+      getField(row, ['Kg Ganados', 'Kilos Ganados']),
+      -1
+    );
+    const kilosGanados =
+      kilosGanadosRaw >= 0
+        ? kilosGanadosRaw
+        : pesoSalidaKg > 0
+        ? Math.max(0, Number((pesoSalidaKg - pesoIngresoBaseKg).toFixed(1)))
+        : 0;
+    const kilosSocio = Number(
+      (kilosGanados * (porcentajeSocio / 100)).toFixed(1)
+    );
+    const kilosFinca = Number(Math.max(0, kilosGanados - kilosSocio).toFixed(1));
+    const valorTotalVenta = Math.round(pesoSalidaKg * precioVentaKg);
+    const valorBrutoRaw = parseLocalizedNumber(
+      getField(row, ['Valor Bruto Socio', 'Bruto Socio']),
+      -1
+    );
+    const valorBrutoSocio =
+      valorBrutoRaw >= 0
+        ? Math.round(valorBrutoRaw)
+        : Math.round(kilosSocio * precioVentaKg);
+    const deducciones = Math.max(
+      0,
+      Math.round(parseLocalizedNumber(getField(row, ['Deducciones'])))
+    );
+    const pagoSocio = Math.max(
+      0,
+      Math.round(parseLocalizedNumber(getField(row, ['Pago Socio', 'Pagos'])))
+    );
+
+    const cabezas = Math.max(
+      1,
+      Math.round(parseLocalizedNumber(getField(row, ['Cabezas']), 1))
+    );
+    const areteDetalle =
+      areteDetalleRaw || `Por cantidad (${cabezas} cab.)`;
+    const animalIds =
+      areteDetalleRaw && !/^(por cantidad|lote completo)/i.test(areteDetalleRaw)
+        ? areteDetalleRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+
+    list.push({
+      id: idRaw || `VAUM-${String(idx + 1).padStart(2, '0')}`,
+      fecha: parseExcelDate(getField(row, ['Fecha', 'Fecha Venta'])),
+      socioId:
+        String(getField(row, ['ID Socio', 'Socio ID']) ?? 'SOC-01').trim() ||
+        'SOC-01',
+      loteId: loteRaw || 'AUM-01',
+      animalIds,
+      areteDetalle,
+      cabezas,
+      pesoIngresoBaseKg,
+      pesoSalidaKg,
+      precioVentaKg,
+      porcentajeSocio: porcentajeSocio > 0 ? porcentajeSocio : 50,
+      kilosGanados,
+      kilosSocio,
+      kilosFinca,
+      valorTotalVenta,
+      valorBrutoSocio,
+      deducciones,
+      pagoSocio,
+      comprador:
+        String(getField(row, ['Comprador']) ?? '').trim() || undefined,
+      observaciones:
+        String(getField(row, ['Observaciones', 'Notas']) ?? '').trim() ||
+        undefined,
+    });
+  });
+  return list;
+}
+
 export async function parseImportFile(
   file: File,
   currentState: AppDataState
@@ -2394,6 +3020,8 @@ export async function parseImportFile(
           ventasPropiosCount: 0,
           sociosAumentoCount: 0,
           lotesAumentoCount: 0,
+          animalesAumentoCount: 0,
+          ventasAumentoCount: 0,
           pesajesCount: 0,
           sanidadGastosCount: 0,
           warnings,
@@ -2427,6 +3055,12 @@ export async function parseImportFile(
               raza: l.raza || 'Cebú Comercial',
             }))
           : [],
+        animalesAumento: Array.isArray(data.animalesAumento)
+          ? data.animalesAumento
+          : [],
+        ventasAumento: Array.isArray(data.ventasAumento)
+          ? data.ventasAumento
+          : [],
         pesajes: Array.isArray(data.pesajes) ? data.pesajes : [],
         sanidadGastos: Array.isArray(data.sanidadGastos)
           ? data.sanidadGastos
@@ -2442,6 +3076,8 @@ export async function parseImportFile(
         ventasPropiosCount: normalized.ventasPropios.length,
         sociosAumentoCount: normalized.sociosAumento.length,
         lotesAumentoCount: normalized.lotesAumento.length,
+        animalesAumentoCount: normalized.animalesAumento.length,
+        ventasAumentoCount: normalized.ventasAumento.length,
         pesajesCount: normalized.pesajes.length,
         sanidadGastosCount: normalized.sanidadGastos.length,
         warnings,
@@ -2459,6 +3095,8 @@ export async function parseImportFile(
         ventasPropiosCount: 0,
         sociosAumentoCount: 0,
         lotesAumentoCount: 0,
+        animalesAumentoCount: 0,
+        ventasAumentoCount: 0,
         pesajesCount: 0,
         sanidadGastosCount: 0,
         warnings,
@@ -2509,6 +3147,8 @@ export async function parseImportFile(
         ventasPropiosCount: 0,
         sociosAumentoCount: 0,
         lotesAumentoCount: 0,
+        animalesAumentoCount: 0,
+        ventasAumentoCount: 0,
         pesajesCount: 0,
         sanidadGastosCount: 0,
         warnings,
@@ -2522,6 +3162,8 @@ export async function parseImportFile(
     let ventasPropios: VentaParcialPropio[] = [];
     let sociosAumento: SocioAumento[] = [];
     let lotesAumento: LoteAumento[] = [];
+    let animalesAumento: AnimalAumento[] = [];
+    let ventasAumento: VentaParcialAumento[] = [];
     let pesajes: PesajeRecord[] = [];
     let sanidadGastos: SanidadGastoRecord[] = [];
 
@@ -2529,6 +3171,8 @@ export async function parseImportFile(
     let foundAnimalesSheet = false;
     let foundVentasSheet = false;
     let foundAumentoSheet = false;
+    let foundAnimalesAumentoSheet = false;
+    let foundVentasAumentoSheet = false;
     let foundPesajesSheet = false;
     let foundSanidadSheet = false;
 
@@ -2553,17 +3197,36 @@ export async function parseImportFile(
         normName.includes('sanidad') ||
         normName.includes('gasto') ||
         headerKeys.some((h) => h.includes('productodetalle') || h.includes('idregistro'));
+      const looksLikeVentasAumento =
+        (normName.includes('venta') && normName.includes('aumento')) ||
+        (headerKeys.some((h) => h.includes('idventa')) &&
+          headerKeys.some(
+            (h) =>
+              h.includes('idsocio') ||
+              h.includes('valorbrutosocio') ||
+              h.includes('pagosocio')
+          ));
       const looksLikeVentas =
-        normName.includes('venta') ||
-        headerKeys.some(
-          (h) =>
-            h.includes('idventa') ||
-            h.includes('pesosalidakg') ||
-            h.includes('aretedetalle')
-        );
+        !looksLikeVentasAumento &&
+        (normName.includes('venta') ||
+          headerKeys.some(
+            (h) =>
+              h.includes('idventa') ||
+              h.includes('pesosalidakg') ||
+              h.includes('aretedetalle')
+          ));
+      const looksLikeAnimalesAumento =
+        (normName.includes('animal') && normName.includes('aumento')) ||
+        (headerKeys.some(
+          (h) => h.includes('arete') || h.includes('pesoingreso')
+        ) &&
+          headerKeys.some((h) => h.includes('idsocio') || h === 'socio'));
       const looksLikeAnimales =
-        normName.includes('animal') ||
-        headerKeys.some((h) => h.includes('arete') || h === 'raza');
+        !looksLikeAnimalesAumento &&
+        (normName.includes('animal') ||
+          headerKeys.some((h) => h.includes('arete') || h === 'raza')) &&
+        !normName.includes('propio') &&
+        !normName.includes('aumento');
       const looksLikeAumento =
         normName.includes('aumento') ||
         normName.includes('socio') ||
@@ -2584,9 +3247,15 @@ export async function parseImportFile(
       } else if (looksLikeSanidad) {
         foundSanidadSheet = true;
         sanidadGastos = parseSanidadSheetRows(rows);
+      } else if (looksLikeVentasAumento) {
+        foundVentasAumentoSheet = true;
+        ventasAumento = parseVentasAumentoSheetRows(rows);
       } else if (looksLikeVentas) {
         foundVentasSheet = true;
         ventasPropios = parseVentasSheetRows(rows);
+      } else if (looksLikeAnimalesAumento) {
+        foundAnimalesAumentoSheet = true;
+        animalesAumento = parseAnimalesAumentoSheetRows(rows);
       } else if (looksLikeAnimales && !looksLikePropio) {
         foundAnimalesSheet = true;
         animalesPropios = parseAnimalesSheetRows(rows);
@@ -2608,6 +3277,8 @@ export async function parseImportFile(
       !foundAnimalesSheet &&
       !foundVentasSheet &&
       !foundAumentoSheet &&
+      !foundAnimalesAumentoSheet &&
+      !foundVentasAumentoSheet &&
       !foundPesajesSheet &&
       !foundSanidadSheet
     ) {
@@ -2621,6 +3292,8 @@ export async function parseImportFile(
         ventasPropiosCount: 0,
         sociosAumentoCount: 0,
         lotesAumentoCount: 0,
+        animalesAumentoCount: 0,
+        ventasAumentoCount: 0,
         pesajesCount: 0,
         sanidadGastosCount: 0,
         warnings,
@@ -2648,6 +3321,12 @@ export async function parseImportFile(
     const finalLotesAumento = foundAumentoSheet
       ? lotesAumento
       : currentState.lotesAumento;
+    const finalAnimalesAumento = foundAnimalesAumentoSheet
+      ? animalesAumento
+      : currentState.animalesAumento;
+    const finalVentasAumento = foundVentasAumentoSheet
+      ? ventasAumento
+      : currentState.ventasAumento;
     const finalPesajes = foundPesajesSheet ? pesajes : currentState.pesajes;
     const finalSanidad = (
       foundSanidadSheet ? sanidadGastos : currentState.sanidadGastos
@@ -2671,6 +3350,8 @@ export async function parseImportFile(
       ventasPropios: finalVentas,
       sociosAumento: finalSocios,
       lotesAumento: finalLotesAumento,
+      animalesAumento: finalAnimalesAumento,
+      ventasAumento: finalVentasAumento,
       pesajes: finalPesajes,
       sanidadGastos: finalSanidad,
     };
@@ -2685,6 +3366,8 @@ export async function parseImportFile(
       ventasPropiosCount: finalVentas.length,
       sociosAumentoCount: finalSocios.length,
       lotesAumentoCount: finalLotesAumento.length,
+      animalesAumentoCount: finalAnimalesAumento.length,
+      ventasAumentoCount: finalVentasAumento.length,
       pesajesCount: finalPesajes.length,
       sanidadGastosCount: finalSanidad.length,
       warnings,
@@ -2702,6 +3385,8 @@ export async function parseImportFile(
       ventasPropiosCount: 0,
       sociosAumentoCount: 0,
       lotesAumentoCount: 0,
+      animalesAumentoCount: 0,
+      ventasAumentoCount: 0,
       pesajesCount: 0,
       sanidadGastosCount: 0,
       warnings,

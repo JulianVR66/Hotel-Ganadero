@@ -10,6 +10,7 @@ import {
   SIN_LOTE_ID,
   SanidadGastoRecord,
   SocioAumento,
+  VentaParcialAumento,
   VentaParcialPropio,
 } from '../types/cattle';
 
@@ -134,6 +135,16 @@ export function generateNextVentaPropioId(ventas: VentaParcialPropio[]): string 
   return nextSequentialId(
     ventas.map((v) => v.id),
     'VEN',
+    2
+  );
+}
+
+export function generateNextVentaAumentoId(
+  ventas: VentaParcialAumento[]
+): string {
+  return nextSequentialId(
+    ventas.map((v) => v.id),
+    'VAUM',
     2
   );
 }
@@ -392,17 +403,27 @@ export function calcResumenPorIntegrante(
 
 export function calcMetricasAumento(lote: LoteAumento): MetricasAumento {
   const pesoInicial = Math.max(0, Number(lote.pesoInicialKg) || 0);
+  const pesoBaseVendido =
+    typeof lote.pesoBaseVendidoKg === 'number' && lote.pesoBaseVendidoKg > 0
+      ? lote.pesoBaseVendidoKg
+      : pesoInicial;
   const pesoVenta = Math.max(0, Number(lote.pesoVentaKg) || 0);
   const precioVenta = Math.max(0, Number(lote.precioVentaKg) || 0);
   const pct = Math.min(100, Math.max(0, Number(lote.porcentajeSocio) ?? 50));
   const deducciones = Math.max(0, Number(lote.deducciones) || 0);
   const pagosRealizados = Math.max(0, Number(lote.pagosRealizados) || 0);
 
-  const tieneVenta = pesoVenta > 0;
-  const kilosGanados = tieneVenta ? Math.max(0, pesoVenta - pesoInicial) : 0;
+  const tieneVenta = pesoVenta > 0 || (lote.cabezasVendidas ?? 0) > 0;
+  const kilosGanados =
+    pesoVenta > 0 ? Math.max(0, pesoVenta - pesoBaseVendido) : 0;
   const kilosSocio = kilosGanados * (pct / 100);
   const kilosFinca = kilosGanados - kilosSocio;
-  const valorBrutoSocio = Math.round(kilosSocio * precioVenta);
+  const valorBrutoSocio =
+    typeof lote.valorBrutoSocioAcum === 'number' &&
+    lote.valorBrutoSocioAcum >= 0 &&
+    pesoVenta > 0
+      ? Math.round(lote.valorBrutoSocioAcum)
+      : Math.round(kilosSocio * precioVenta);
   const netoPagarSocio = Math.round(valorBrutoSocio - deducciones);
   const saldoPendiente = Math.round(netoPagarSocio - pagosRealizados);
 

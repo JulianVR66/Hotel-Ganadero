@@ -14,6 +14,8 @@ interface PersistedAppState {
   ventasPropios?: unknown[];
   sociosAumento: unknown[];
   lotesAumento: unknown[];
+  animalesAumento?: unknown[];
+  ventasAumento?: unknown[];
   pesajes: unknown[];
   sanidadGastos: unknown[];
 }
@@ -125,8 +127,11 @@ function buildInitialSeed(): PersistedAppState {
       },
     ],
     animalesPropios: animales,
+    ventasPropios: [],
     sociosAumento: [],
     lotesAumento: [],
+    animalesAumento: [],
+    ventasAumento: [],
     pesajes: [],
     sanidadGastos: [],
   };
@@ -152,6 +157,10 @@ function normalizeState(input: PersistedAppState): PersistedAppState {
     ventasPropios: Array.isArray(input.ventasPropios) ? input.ventasPropios : [],
     sociosAumento: Array.isArray(input.sociosAumento) ? input.sociosAumento : [],
     lotesAumento: Array.isArray(input.lotesAumento) ? input.lotesAumento : [],
+    animalesAumento: Array.isArray(input.animalesAumento)
+      ? input.animalesAumento
+      : [],
+    ventasAumento: Array.isArray(input.ventasAumento) ? input.ventasAumento : [],
     pesajes: Array.isArray(input.pesajes) ? input.pesajes : [],
     sanidadGastos: Array.isArray(input.sanidadGastos) ? input.sanidadGastos : [],
   };
@@ -225,6 +234,12 @@ function listBackupMetadata() {
               : 0,
             lotesAumento: Array.isArray(data?.lotesAumento)
               ? data.lotesAumento.length
+              : 0,
+            animalesAumento: Array.isArray(data?.animalesAumento)
+              ? data.animalesAumento.length
+              : 0,
+            ventasAumento: Array.isArray(data?.ventasAumento)
+              ? data.ventasAumento.length
               : 0,
             pesajes: Array.isArray(data?.pesajes) ? data.pesajes.length : 0,
             sanidadGastos: Array.isArray(data?.sanidadGastos)
