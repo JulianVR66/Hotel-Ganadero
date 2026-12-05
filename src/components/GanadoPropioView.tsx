@@ -31,6 +31,7 @@ import {
 } from '../types/cattle';
 import {
   calcCostoPuesto,
+  calcFleteTotal,
   calcGastosPorLoteMap,
   calcGdpInfo,
   calcResumenPorIntegrante,
@@ -39,6 +40,7 @@ import {
   formatKg,
   generateNextIntegranteId,
   generateNextLotePropioId,
+  getFletePorCabeza,
   getRefuerzoAlertInfo,
   getTodayIsoDate,
   hasLotePropioVenta,
@@ -211,6 +213,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
   const [animalModal, setAnimalModal] = useState<{
     isNew: boolean;
     originalId?: string;
+    syncPesoLote: boolean;
     form: AnimalPropio;
   } | null>(null);
 
@@ -268,6 +271,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
           l.id.toLowerCase().includes(q) ||
           l.proveedor.toLowerCase().includes(q) ||
           l.categoria.toLowerCase().includes(q) ||
+          (l.raza ?? '').toLowerCase().includes(q) ||
           (l.comprador ?? '').toLowerCase().includes(q) ||
           integName.includes(q)
         );
@@ -323,6 +327,86 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
     subTab,
     lotePropioMap,
   ]);
+
+  const animalesByLoteStats = useMemo(() => {
+    const map = new Map<string, { count: number; totalKg: number }>();
+    for (const a of animalesPropios) {
+      const prev = map.get(a.loteId) ?? { count: 0, totalKg: 0 };
+      map.set(a.loteId, {
+        count: prev.count + 1,
+        totalKg: Math.round((prev.totalKg + (a.pesoIngresoKg || 0)) * 10) / 10,
+      });
+    }
+    return map;
+  }, [animalesPropios]);
+
+  const reconciliacionLotes = useMemo(() => {
+    return lotesPropios
+      .filter((l) => {
+        if (
+          selectedIntegranteId !== 'ALL' &&
+          l.integranteId !== selectedIntegranteId
+        ) {
+          return false;
+        }
+        if (filterLoteId !== 'ALL' && l.id !== filterLoteId) {
+          return false;
+        }
+        if (filterCategoria !== 'ALL' && l.categoria !== filterCategoria) {
+          return false;
+        }
+        return true;
+      })
+      .map((lote) => {
+        const stats = animalesByLoteStats.get(lote.id) ?? {
+          count: 0,
+          totalKg: 0,
+        };
+        const diffKg =
+          Math.round((stats.totalKg - lote.pesoTotalKg) * 10) / 10;
+        const conciliado =
+          stats.count > 0 && Math.abs(diffKg) < 0.05;
+        return {
+          lote,
+          fichasCount: stats.count,
+          sumAnimalesKg: stats.totalKg,
+          pesoLoteKg: lote.pesoTotalKg,
+          diffKg,
+          conciliado,
+        };
+      });
+  }, [
+    lotesPropios,
+    selectedIntegranteId,
+    filterLoteId,
+    filterCategoria,
+    animalesByLoteStats,
+  ]);
+
+  const filteredAnimalesTotalKg = useMemo(
+    () =>
+      Math.round(
+        filteredAnimales.reduce((s, a) => s + (a.pesoIngresoKg || 0), 0) * 10
+      ) / 10,
+    [filteredAnimales]
+  );
+
+  const syncLotWeightFromAnimals = (lote: LotePropio, totalKg: number) => {
+    const cleanKg = Math.round(Math.max(0, totalKg) * 10) / 10;
+    const fleteTotal =
+      typeof lote.fletePorCabeza === 'number'
+        ? calcFleteTotal(lote.cabezas, lote.fletePorCabeza)
+        : lote.fleteComision;
+    onSaveLote(
+      {
+        ...lote,
+        pesoTotalKg: cleanKg,
+        fleteComision: fleteTotal,
+        costoTotalPuesto: calcCostoPuesto(cleanKg, lote.precioKg, fleteTotal),
+      },
+      false
+    );
+  };
 
   const filteredVentas = useMemo(() => {
     return [...ventasPropios]
@@ -659,9 +743,11 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
         fechaCompra: new Date().toISOString().slice(0, 10),
         proveedor: '',
         categoria: 'Novillos Levante',
+        raza: 'Cebú Comercial',
         cabezas: 10,
         pesoTotalKg: 2200,
         precioKg: 8500,
+        fletePorCabeza: 0,
         fleteComision: 0,
         costoTotalPuesto: calcCostoPuesto(2200, 8500, 0),
         cabezasVendidas: 0,
@@ -672,6 +758,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
   };
 
   const openEditLote = (lote: LotePropio) => {
+    const fletePorCab = getFletePorCabeza(lote);
     const autoCosto = calcCostoPuesto(
       lote.pesoTotalKg,
       lote.precioKg,
@@ -681,7 +768,11 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
       open: true,
       isNew: false,
       manualCosto: autoCosto !== lote.costoTotalPuesto,
-      form: { ...lote },
+      form: {
+        ...lote,
+        raza: lote.raza || 'Cebú Comercial',
+        fletePorCabeza: fletePorCab,
+      },
     });
   };
 
@@ -718,6 +809,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
       filterLoteId !== 'ALL'
         ? filterLoteId
         : lotesDelInteg[0]?.id ?? lotesPropios[0]?.id ?? 'Lote-01';
+    const defaultLotObj = lotesPropios.find((l) => l.id === defaultLote);
     const prefix =
       defaultLote.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 5) ||
       'ARE';
@@ -728,17 +820,24 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
       2,
       '0'
     )}`;
+    const avgWeight =
+      defaultLotObj && defaultLotObj.cabezas > 0
+        ? Math.round(defaultLotObj.pesoTotalKg / defaultLotObj.cabezas)
+        : 230;
 
     setAnimalModal({
       isNew: true,
+      syncPesoLote: Boolean(
+        defaultLotObj && existingCount + 1 === defaultLotObj.cabezas
+      ),
       form: {
         id: suggestedId,
         loteId: defaultLote,
-        integranteId: defaultInteg,
+        integranteId: defaultLotObj?.integranteId ?? defaultInteg,
         fechaIngreso: new Date().toISOString().slice(0, 10),
-        raza: 'Cebú Comercial',
+        raza: defaultLotObj?.raza || 'Cebú Comercial',
         sexo: 'Macho',
-        pesoIngresoKg: 230,
+        pesoIngresoKg: avgWeight,
         estado: 'En Hotel',
         observaciones: '',
       },
@@ -1191,7 +1290,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                       Proveedor
                     </th>
                     <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                      Categoría
+                      Categoría / Raza
                     </th>
                     <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                       Cab.
@@ -1206,7 +1305,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                       Precio/kg
                     </th>
                     <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                      Flete/Com.
+                      Flete (Total / Cab.)
                     </th>
                     <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                       Costo Puesto
@@ -1234,9 +1333,15 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                     const vendio = hasLotePropioVenta(lote);
                     const utilidad = calcUtilidadLotePropio(lote);
                     const gastosLote = gastosPorLoteMap.get(lote.id) ?? 0;
-                    const animalCount = animalesPropios.filter(
-                      (a) => a.loteId === lote.id
-                    ).length;
+                    const lotAnimStats = animalesByLoteStats.get(lote.id) ?? {
+                      count: 0,
+                      totalKg: 0,
+                    };
+                    const animalCount = lotAnimStats.count;
+                    const lotWeightMatches =
+                      animalCount > 0 &&
+                      Math.abs(lotAnimStats.totalKg - lote.pesoTotalKg) < 0.05;
+                    const fletePorCab = getFletePorCabeza(lote);
                     const lotPerf = lotPerfMap.get(lote.id);
 
                     return (
@@ -1265,13 +1370,41 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                           {lote.proveedor}
                         </td>
                         <td className="py-2.5 px-3 text-[#3C5145] whitespace-nowrap">
-                          {lote.categoria}
+                          <div className="font-medium text-[#111C16]">
+                            {lote.categoria}
+                          </div>
+                          <div className="text-[11px] text-[#52665A]">
+                            {lote.raza || 'Cebú Comercial'}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
                           {lote.cabezas}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatKg(lote.pesoTotalKg)}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div>{formatKg(lote.pesoTotalKg)}</div>
+                          {animalCount > 0 && (
+                            <div className="text-[11px] font-sans font-normal">
+                              {lotWeightMatches ? (
+                                <span className="text-[#40916C]">
+                                  ✓ Fichas: {formatKg(lotAnimStats.totalKg)}
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    syncLotWeightFromAnimals(
+                                      lote,
+                                      lotAnimStats.totalKg
+                                    )
+                                  }
+                                  title="Sincronizar peso del lote con la sumatoria de fichas individuales"
+                                  className="text-amber-700 hover:underline cursor-pointer"
+                                >
+                                  Fichas: {formatKg(lotAnimStats.totalKg)} · Sincronizar
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
                           {lotPerf && lotPerf.gdp.gdpKgDia !== null ? (
@@ -1299,8 +1432,11 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                           {formatCurrency(lote.precioKg)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          {formatCurrency(lote.fleteComision)}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div>{formatCurrency(lote.fleteComision)}</div>
+                          <div className="text-[11px] font-sans font-normal text-[#52665A]">
+                            {formatCurrency(fletePorCab)} / cab.
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1B4332]">
                           {formatCurrency(lote.costoTotalPuesto)}
@@ -2828,183 +2964,327 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
 
         {/* Vista Inventario Individual de Animales */}
         {subTab === 'animales' && (
-          <div className="overflow-x-auto">
-            {filteredAnimales.length === 0 ? (
-              <div className="p-10 text-center space-y-3">
-                <p className="text-sm font-medium text-[#2D4236]">
-                  No hay animales individuales registrados con los filtros actuales.
-                </p>
-                <button
-                  type="button"
-                  onClick={openNewAnimal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#40916C] text-white hover:bg-[#2D6A4F] cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Registrar animal individual</span>
-                </button>
-              </div>
-            ) : (
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-[#EDF7EF] text-[#1B4332] border-b border-[#D4DFD7]">
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                      ID / Arete
-                    </th>
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Lote</th>
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                      Integrante
-                    </th>
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                      Fecha Ingreso
-                    </th>
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Raza</th>
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Sexo</th>
-                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                      Peso Ingreso
-                    </th>
-                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                      Último Peso / GDP
-                    </th>
-                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                      Estado
-                    </th>
-                    <th className="py-2.5 px-3 font-semibold">Observaciones</th>
-                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                      Acciones
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E8EFEA]">
-                  {filteredAnimales.map((animal) => {
-                    const integ = integranteMap.get(animal.integranteId);
-                    const perf = animalPerfMap.get(animal.id);
-                    return (
-                      <tr
-                        key={animal.id}
-                        className="hover:bg-[#F7FAF8] transition-colors"
-                      >
-                        <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                          {animal.id}
-                        </td>
-                        <td className="py-2 px-3 font-mono text-[#3C5145] whitespace-nowrap">
-                          {animal.loteId}
-                        </td>
-                        <td className="py-2 px-3 text-[#111C16] whitespace-nowrap">
-                          {integ?.nombre ?? animal.integranteId}
-                        </td>
-                        <td className="py-2 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
-                          {animal.fechaIngreso}
-                        </td>
-                        <td className="py-2 px-3 text-[#111C16] whitespace-nowrap">
-                          {animal.raza}
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          <select
-                            value={animal.sexo}
-                            onChange={(e) =>
-                              onUpdateAnimalSexo(
-                                animal.id,
-                                e.target.value as SexoAnimal
-                              )
-                            }
-                            aria-label={`Sexo del animal ${animal.id}`}
-                            className="px-2 py-1 text-xs border border-[#CBD7CE] rounded bg-white text-[#111C16] cursor-pointer"
-                          >
-                            <option value="Macho">Macho</option>
-                            <option value="Hembra">Hembra</option>
-                            <option value="Mixto">Mixto</option>
-                          </select>
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums font-medium">
-                          {formatKg(animal.pesoIngresoKg)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                          {perf ? (
-                            <div>
-                              <div className="font-semibold text-[#1B4332]">
-                                {formatKg(perf.pesoActualKg)}{' '}
-                                <span className="text-[11px] font-normal text-[#52665A]">
-                                  ({perf.gdp.kilosGanados >= 0 ? '+' : ''}
-                                  {formatKg(perf.gdp.kilosGanados)})
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-[#52665A]">
-                                {perf.gdp.gdpKgDia !== null
-                                  ? `${perf.gdp.gdpKgDia.toFixed(2)} kg/d`
-                                  : perf.origen}
-                                {perf.gdp.rendimientoPct !== null
-                                  ? ` · ${perf.gdp.rendimientoPct >= 0 ? '+' : ''}${perf.gdp.rendimientoPct.toFixed(1)}%`
-                                  : ''}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-[#6B7D72]">Sin pesaje</span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          <select
-                            value={animal.estado}
-                            onChange={(e) =>
-                              onUpdateAnimalEstado(
-                                animal.id,
-                                e.target.value as EstadoAnimal
-                              )
-                            }
-                            aria-label={`Estado del animal ${animal.id}`}
-                            className={`px-2 py-1 text-xs font-medium rounded border cursor-pointer ${
-                              animal.estado === 'En Hotel'
-                                ? 'bg-[#EDF7EF] border-[#B7E4C7] text-[#1B4332]'
-                                : animal.estado === 'Vendido'
-                                ? 'bg-slate-100 border-slate-300 text-slate-800'
-                                : 'bg-red-50 border-red-200 text-red-800'
-                            }`}
-                          >
-                            <option value="En Hotel">En Hotel</option>
-                            <option value="Vendido">Vendido</option>
-                            <option value="Baja">Baja</option>
-                          </select>
-                        </td>
-                        <td className="py-2 px-3 text-[#52665A] max-w-xs truncate">
-                          {animal.observaciones || '—'}
-                        </td>
-                        <td className="py-2 px-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setAnimalModal({
-                                  isNew: false,
-                                  originalId: animal.id,
-                                  form: { ...animal },
-                                })
-                              }
-                              className="p-1.5 rounded text-[#3C5145] hover:bg-[#EDF7EF] hover:text-[#1B4332] cursor-pointer"
-                              aria-label={`Editar animal ${animal.id}`}
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmDelete({
-                                  type: 'animal',
-                                  id: animal.id,
-                                  label: `Arete ${animal.id} (${animal.loteId})`,
-                                })
-                              }
-                              className="p-1.5 rounded text-[#6B7D72] hover:bg-red-50 hover:text-red-700 cursor-pointer"
-                              aria-label={`Eliminar animal ${animal.id}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
+          <div className="space-y-4">
+            {/* Sumatoria y Conciliación de Peso por Lote vs Pestaña Lotes */}
+            {reconciliacionLotes.length > 0 && (
+              <div className="mx-4 mt-4 border border-[#D4DFD7] rounded-lg overflow-hidden bg-[#FAFBF9]">
+                <div className="px-4 py-2.5 bg-[#EDF7EF] border-b border-[#D4DFD7] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-[#1B4332]">
+                      Sumatoria de Peso por Lote vs Pestaña Lotes
+                    </h3>
+                    <p className="text-[11px] text-[#3C5145]">
+                      Suma automáticamente los pesos individuales de todas las cabezas de cada lote para verificar concordancia con el Peso Total del lote.
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-white text-[#1B4332] border-b border-[#E4EBE6]">
+                        <th className="py-2 px-3 font-semibold whitespace-nowrap">Lote</th>
+                        <th className="py-2 px-3 font-semibold whitespace-nowrap">
+                          Integrante / Raza
+                        </th>
+                        <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">
+                          Fichas / Lote
+                        </th>
+                        <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">
+                          Sumatoria Inventario (kg)
+                        </th>
+                        <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">
+                          Peso en Lotes (kg)
+                        </th>
+                        <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">
+                          Diferencia
+                        </th>
+                        <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">
+                          Estado / Sincronización
+                        </th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8EFEA] bg-white">
+                      {reconciliacionLotes.map((item) => {
+                        const integ = integranteMap.get(item.lote.integranteId);
+                        return (
+                          <tr key={item.lote.id} className="hover:bg-[#F7FAF8]">
+                            <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
+                              {item.lote.id}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <span className="font-medium text-[#111C16]">
+                                {integ?.nombre ?? item.lote.integranteId}
+                              </span>
+                              <span className="text-[11px] text-[#52665A] ml-1.5">
+                                · {item.lote.raza || 'Cebú Comercial'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                              {item.fichasCount} / {item.lote.cabezas} cab.
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-[#1B4332] whitespace-nowrap">
+                              {formatKg(item.sumAnimalesKg)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                              {formatKg(item.pesoLoteKg)}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                                item.fichasCount === 0
+                                  ? 'text-[#6B7D72]'
+                                  : item.conciliado
+                                  ? 'text-[#1B4332]'
+                                  : 'text-amber-700'
+                              }`}
+                            >
+                              {item.fichasCount === 0
+                                ? '—'
+                                : item.conciliado
+                                ? '0 kg'
+                                : `${item.diffKg > 0 ? '+' : ''}${formatKg(item.diffKg)}`}
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                              {item.fichasCount === 0 ? (
+                                <span className="text-[11px] text-[#6B7D72]">
+                                  Sin fichas individuales aún
+                                </span>
+                              ) : item.conciliado ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded bg-[#D8F3DC] text-[#1B4332]">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Conciliado
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    syncLotWeightFromAnimals(
+                                      item.lote,
+                                      item.sumAnimalesKg
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 cursor-pointer"
+                                >
+                                  Sincronizar peso en Lotes ({formatKg(item.sumAnimalesKg)})
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             )}
+
+            <div className="overflow-x-auto">
+              {filteredAnimales.length === 0 ? (
+                <div className="p-10 text-center space-y-3">
+                  <p className="text-sm font-medium text-[#2D4236]">
+                    No hay animales individuales registrados con los filtros actuales.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={openNewAnimal}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-[#40916C] text-white hover:bg-[#2D6A4F] cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Registrar animal individual</span>
+                  </button>
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#EDF7EF] text-[#1B4332] border-b border-[#D4DFD7]">
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                        ID / Arete
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Lote</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                        Integrante
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                        Fecha Ingreso
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Raza</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Sexo</th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        Peso Ingreso
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        Último Peso / GDP
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                        Estado
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold">Observaciones</th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        Acciones
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E8EFEA]">
+                    {filteredAnimales.map((animal) => {
+                      const integ = integranteMap.get(animal.integranteId);
+                      const perf = animalPerfMap.get(animal.id);
+                      return (
+                        <tr
+                          key={animal.id}
+                          className="hover:bg-[#F7FAF8] transition-colors"
+                        >
+                          <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
+                            {animal.id}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[#3C5145] whitespace-nowrap">
+                            {animal.loteId}
+                          </td>
+                          <td className="py-2 px-3 text-[#111C16] whitespace-nowrap">
+                            {integ?.nombre ?? animal.integranteId}
+                          </td>
+                          <td className="py-2 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
+                            {animal.fechaIngreso}
+                          </td>
+                          <td className="py-2 px-3 text-[#111C16] whitespace-nowrap">
+                            {animal.raza}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <select
+                              value={animal.sexo}
+                              onChange={(e) =>
+                                onUpdateAnimalSexo(
+                                  animal.id,
+                                  e.target.value as SexoAnimal
+                                )
+                              }
+                              aria-label={`Sexo del animal ${animal.id}`}
+                              className="px-2 py-1 text-xs border border-[#CBD7CE] rounded bg-white text-[#111C16] cursor-pointer"
+                            >
+                              <option value="Macho">Macho</option>
+                              <option value="Hembra">Hembra</option>
+                              <option value="Mixto">Mixto</option>
+                            </select>
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums font-medium">
+                            {formatKg(animal.pesoIngresoKg)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                            {perf ? (
+                              <div>
+                                <div className="font-semibold text-[#1B4332]">
+                                  {formatKg(perf.pesoActualKg)}{' '}
+                                  <span className="text-[11px] font-normal text-[#52665A]">
+                                    ({perf.gdp.kilosGanados >= 0 ? '+' : ''}
+                                    {formatKg(perf.gdp.kilosGanados)})
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-[#52665A]">
+                                  {perf.gdp.gdpKgDia !== null
+                                    ? `${perf.gdp.gdpKgDia.toFixed(2)} kg/d`
+                                    : perf.origen}
+                                  {perf.gdp.rendimientoPct !== null
+                                    ? ` · ${perf.gdp.rendimientoPct >= 0 ? '+' : ''}${perf.gdp.rendimientoPct.toFixed(1)}%`
+                                    : ''}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-[#6B7D72]">Sin pesaje</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <select
+                              value={animal.estado}
+                              onChange={(e) =>
+                                onUpdateAnimalEstado(
+                                  animal.id,
+                                  e.target.value as EstadoAnimal
+                                )
+                              }
+                              aria-label={`Estado del animal ${animal.id}`}
+                              className={`px-2 py-1 text-xs font-medium rounded border cursor-pointer ${
+                                animal.estado === 'En Hotel'
+                                  ? 'bg-[#EDF7EF] border-[#B7E4C7] text-[#1B4332]'
+                                  : animal.estado === 'Vendido'
+                                  ? 'bg-slate-100 border-slate-300 text-slate-800'
+                                  : 'bg-red-50 border-red-200 text-red-800'
+                              }`}
+                            >
+                              <option value="En Hotel">En Hotel</option>
+                              <option value="Vendido">Vendido</option>
+                              <option value="Baja">Baja</option>
+                            </select>
+                          </td>
+                          <td className="py-2 px-3 text-[#52665A] max-w-xs truncate">
+                            {animal.observaciones || '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const lot = lotePropioMap.get(animal.loteId);
+                                  const lotStats = animalesByLoteStats.get(
+                                    animal.loteId
+                                  );
+                                  const isAlreadySynced = Boolean(
+                                    lot &&
+                                      lotStats &&
+                                      Math.abs(
+                                        lotStats.totalKg - lot.pesoTotalKg
+                                      ) < 0.05
+                                  );
+                                  setAnimalModal({
+                                    isNew: false,
+                                    originalId: animal.id,
+                                    syncPesoLote: isAlreadySynced,
+                                    form: { ...animal },
+                                  });
+                                }}
+                                className="p-1.5 rounded text-[#3C5145] hover:bg-[#EDF7EF] hover:text-[#1B4332] cursor-pointer"
+                                aria-label={`Editar animal ${animal.id}`}
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDelete({
+                                    type: 'animal',
+                                    id: animal.id,
+                                    label: `Arete ${animal.id} (${animal.loteId})`,
+                                  })
+                                }
+                                className="p-1.5 rounded text-[#6B7D72] hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                                aria-label={`Eliminar animal ${animal.id}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-[#EDF7EF] border-t border-[#D4DFD7] font-semibold text-[#1B4332] tabular-nums">
+                      <td colSpan={6} className="py-2.5 px-3 text-right">
+                        Sumatoria inventario mostrado ({filteredAnimales.length}{' '}
+                        {filteredAnimales.length === 1 ? 'cabeza' : 'cabezas'}):
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono">
+                        {formatKg(filteredAnimalesTotalKg)}
+                      </td>
+                      <td colSpan={4} className="py-2.5 px-3 text-[11px] font-normal text-[#3C5145]">
+                        {filterLoteId !== 'ALL' && lotePropioMap.get(filterLoteId)
+                          ? `Peso registrado en ${filterLoteId}: ${formatKg(
+                              lotePropioMap.get(filterLoteId)!.pesoTotalKg
+                            )}`
+                          : 'Revisa el cuadro superior para conciliar cada lote con la pestaña Lotes.'}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              )}
+            </div>
           </div>
         )}
 
@@ -3174,7 +3454,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
         </div>
       )}
 
-      {/* Modal Lote Propio con desplegable de Categoría */}
+      {/* Modal Lote Propio con Categoría, Raza dinámica y Flete por Cabeza */}
       {loteModal?.open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
@@ -3200,11 +3480,26 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!loteModal.form.id.trim()) return;
+                const fletePorCab = getFletePorCabeza(loteModal.form);
+                const fleteTotal = calcFleteTotal(
+                  loteModal.form.cabezas,
+                  fletePorCab
+                );
                 onSaveLote(
                   {
                     ...loteModal.form,
                     categoria:
                       loteModal.form.categoria.trim() || 'Novillos Levante',
+                    raza: (loteModal.form.raza ?? '').trim() || 'Cebú Comercial',
+                    fletePorCabeza: fletePorCab,
+                    fleteComision: fleteTotal,
+                    costoTotalPuesto: loteModal.manualCosto
+                      ? loteModal.form.costoTotalPuesto
+                      : calcCostoPuesto(
+                          loteModal.form.pesoTotalKg,
+                          loteModal.form.precioKg,
+                          fleteTotal
+                        ),
                   },
                   loteModal.isNew
                 );
@@ -3292,7 +3587,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label
                     htmlFor="lote-propio-categoria"
                     className="block text-xs font-semibold text-[#1B4332] mb-1"
@@ -3312,6 +3607,25 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                 </div>
 
                 <div>
+                  <label
+                    htmlFor="lote-propio-raza"
+                    className="block text-xs font-semibold text-[#1B4332] mb-1"
+                  >
+                    Raza del Ganado *
+                  </label>
+                  <RazaGanadoSelect
+                    id="lote-propio-raza"
+                    value={loteModal.form.raza || 'Cebú Comercial'}
+                    onChange={(raza) =>
+                      setLoteModal({
+                        ...loteModal,
+                        form: { ...loteModal.form, raza },
+                      })
+                    }
+                  />
+                </div>
+
+                <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
                     Cabezas *
                   </label>
@@ -3320,15 +3634,28 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                     min={1}
                     required
                     value={loteModal.form.cabezas}
-                    onChange={(e) =>
-                      setLoteModal({
-                        ...loteModal,
-                        form: {
-                          ...loteModal.form,
-                          cabezas: Math.max(1, Number(e.target.value) || 0),
-                        },
-                      })
-                    }
+                    onChange={(e) => {
+                      const cabezas = Math.max(1, Number(e.target.value) || 0);
+                      setLoteModal((prev) => {
+                        if (!prev) return null;
+                        const fletePorCab = getFletePorCabeza(prev.form);
+                        const fleteTotal = calcFleteTotal(cabezas, fletePorCab);
+                        const nextForm: LotePropio = {
+                          ...prev.form,
+                          cabezas,
+                          fletePorCabeza: fletePorCab,
+                          fleteComision: fleteTotal,
+                        };
+                        if (!prev.manualCosto) {
+                          nextForm.costoTotalPuesto = calcCostoPuesto(
+                            nextForm.pesoTotalKg,
+                            nextForm.precioKg,
+                            fleteTotal
+                          );
+                        }
+                        return { ...prev, form: nextForm };
+                      });
+                    }}
                     className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
                   />
                 </div>
@@ -3392,22 +3719,33 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Flete / Comisión ($)
+                    Flete por Cabeza ($ / cab.)
                   </label>
                   <input
                     type="number"
                     min={0}
-                    value={loteModal.form.fleteComision}
+                    value={getFletePorCabeza(loteModal.form)}
                     onChange={(e) => {
-                      const flete = Math.max(0, Number(e.target.value) || 0);
+                      const fletePorCab = Math.max(
+                        0,
+                        Number(e.target.value) || 0
+                      );
                       setLoteModal((prev) => {
                         if (!prev) return null;
-                        const nextForm = { ...prev.form, fleteComision: flete };
+                        const fleteTotal = calcFleteTotal(
+                          prev.form.cabezas,
+                          fletePorCab
+                        );
+                        const nextForm: LotePropio = {
+                          ...prev.form,
+                          fletePorCabeza: fletePorCab,
+                          fleteComision: fleteTotal,
+                        };
                         if (!prev.manualCosto) {
                           nextForm.costoTotalPuesto = calcCostoPuesto(
                             nextForm.pesoTotalKg,
                             nextForm.precioKg,
-                            flete
+                            fleteTotal
                           );
                         }
                         return { ...prev, form: nextForm };
@@ -3415,6 +3753,13 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                     }}
                     className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
                   />
+                  <p className="text-[11px] text-[#3C5145] mt-1 tabular-nums">
+                    Flete total ({loteModal.form.cabezas} cab. ×{' '}
+                    {formatCurrency(getFletePorCabeza(loteModal.form))}):{' '}
+                    <strong className="font-mono text-[#1B4332]">
+                      {formatCurrency(loteModal.form.fleteComision)}
+                    </strong>
+                  </p>
                 </div>
 
                 <div className="sm:col-span-2">
@@ -3492,10 +3837,23 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
 
               <div className="p-3 rounded-md bg-[#EDF7EF] border border-[#B7E4C7] text-xs text-[#1B4332] space-y-1 tabular-nums">
                 <div className="flex items-center justify-between">
-                  <span>Fórmula: (Peso × Precio/kg) + Flete/Comisión</span>
+                  <span>Fórmula: (Peso × Precio/kg) + (Cabezas × Flete/cab.)</span>
                   <strong className="font-mono text-sm">
                     {formatCurrency(loteModal.form.costoTotalPuesto)}
                   </strong>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[#3C5145]">
+                  <span>
+                    Compra ganado:{' '}
+                    {formatCurrency(
+                      Math.round(
+                        loteModal.form.pesoTotalKg * loteModal.form.precioKg
+                      )
+                    )}{' '}
+                    + Flete ({loteModal.form.cabezas} cab. ×{' '}
+                    {formatCurrency(getFletePorCabeza(loteModal.form))}):{' '}
+                    {formatCurrency(loteModal.form.fleteComision)}
+                  </span>
                 </div>
                 {(gastosPorLoteMap.get(loteModal.form.id) ?? 0) > 0 && (
                   <div className="flex items-center justify-between text-[11px] text-[#3C5145]">
@@ -3527,270 +3885,339 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
         </div>
       )}
 
-      {/* Modal Animal Individual con desplegables Sexo (Macho/Hembra/Mixto) y Estado */}
-      {animalModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md bg-white rounded-lg border border-[#D4DFD7] shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 bg-[#1B4332] text-white">
-              <h2 className="text-sm font-semibold">
-                {animalModal.isNew
-                  ? 'Registrar Animal Individual'
-                  : `Editar Animal ${animalModal.form.id}`}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setAnimalModal(null)}
-                className="p-1 rounded text-[#D8F3DC] hover:bg-[#265A43] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!animalModal.form.id.trim()) return;
-                onSaveAnimal(
-                  {
+      {/* Modal Animal Individual con Raza, Sexo, Estado y Sumatoria del Lote */}
+      {animalModal && (() => {
+        const targetLot = lotePropioMap.get(animalModal.form.loteId);
+        const excludeId = animalModal.isNew
+          ? animalModal.form.id.trim().toLowerCase()
+          : (animalModal.originalId || animalModal.form.id).toLowerCase();
+        const otherLotAnimals = animalesPropios.filter(
+          (a) =>
+            a.loteId === animalModal.form.loteId &&
+            a.id.toLowerCase() !== excludeId
+        );
+        const sumOtrosKg = otherLotAnimals.reduce(
+          (s, a) => s + (a.pesoIngresoKg || 0),
+          0
+        );
+        const projectedLotSumKg =
+          Math.round(
+            (sumOtrosKg + (animalModal.form.pesoIngresoKg || 0)) * 10
+          ) / 10;
+        const projectedDiffKg = targetLot
+          ? Math.round((projectedLotSumKg - targetLot.pesoTotalKg) * 10) / 10
+          : 0;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-md bg-white rounded-lg border border-[#D4DFD7] shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="flex items-center justify-between px-5 py-3.5 bg-[#1B4332] text-white">
+                <h2 className="text-sm font-semibold">
+                  {animalModal.isNew
+                    ? 'Registrar Animal Individual'
+                    : `Editar Animal ${animalModal.form.id}`}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setAnimalModal(null)}
+                  className="p-1 rounded text-[#D8F3DC] hover:bg-[#265A43] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!animalModal.form.id.trim()) return;
+                  const cleanAnimal: AnimalPropio = {
                     ...animalModal.form,
                     id: animalModal.form.id.trim(),
                     raza: animalModal.form.raza.trim() || 'Cebú Comercial',
-                  },
-                  animalModal.isNew,
-                  animalModal.originalId
-                );
-                setAnimalModal(null);
-              }}
-              className="p-5 space-y-3.5 text-sm"
-            >
-              <div className="grid grid-cols-2 gap-3">
+                  };
+                  onSaveAnimal(
+                    cleanAnimal,
+                    animalModal.isNew,
+                    animalModal.originalId
+                  );
+                  if (animalModal.syncPesoLote && targetLot) {
+                    syncLotWeightFromAnimals(targetLot, projectedLotSumKg);
+                  }
+                  setAnimalModal(null);
+                }}
+                className="p-5 space-y-3.5 text-sm overflow-y-auto"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      ID / Arete *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={animalModal.form.id}
+                      onChange={(e) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: { ...animalModal.form, id: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Lote *
+                    </label>
+                    <select
+                      value={animalModal.form.loteId}
+                      onChange={(e) => {
+                        const chosenLot = lotesPropios.find(
+                          (l) => l.id === e.target.value
+                        );
+                        setAnimalModal({
+                          ...animalModal,
+                          form: {
+                            ...animalModal.form,
+                            loteId: e.target.value,
+                            integranteId:
+                              chosenLot?.integranteId ??
+                              animalModal.form.integranteId,
+                            raza: animalModal.isNew
+                              ? chosenLot?.raza || animalModal.form.raza
+                              : animalModal.form.raza,
+                          },
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
+                    >
+                      {lotesPropios.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Integrante
+                    </label>
+                    <select
+                      value={animalModal.form.integranteId}
+                      onChange={(e) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: {
+                            ...animalModal.form,
+                            integranteId: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
+                    >
+                      {integrantes.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.id} — {i.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Fecha de Ingreso
+                    </label>
+                    <input
+                      type="date"
+                      value={animalModal.form.fechaIngreso}
+                      onChange={(e) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: {
+                            ...animalModal.form,
+                            fechaIngreso: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
+                    />
+                  </div>
+
+                  <div className="col-span-2">
+                    <label
+                      htmlFor="animal-raza-select"
+                      className="block text-xs font-semibold text-[#1B4332] mb-1"
+                    >
+                      Raza *
+                    </label>
+                    <RazaGanadoSelect
+                      id="animal-raza-select"
+                      searchable
+                      value={animalModal.form.raza}
+                      onChange={(raza) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: { ...animalModal.form, raza },
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Sexo *
+                    </label>
+                    <select
+                      value={animalModal.form.sexo}
+                      onChange={(e) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: {
+                            ...animalModal.form,
+                            sexo: e.target.value as SexoAnimal,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
+                    >
+                      <option value="Macho">Macho</option>
+                      <option value="Hembra">Hembra</option>
+                      <option value="Mixto">Mixto</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Peso de Ingreso (kg)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.1"
+                      value={animalModal.form.pesoIngresoKg}
+                      onChange={(e) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: {
+                            ...animalModal.form,
+                            pesoIngresoKg: Math.max(
+                              0,
+                              Number(e.target.value) || 0
+                            ),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
+                    />
+                  </div>
+
+                  <div className="col-span-2">
+                    <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                      Estado *
+                    </label>
+                    <select
+                      value={animalModal.form.estado}
+                      onChange={(e) =>
+                        setAnimalModal({
+                          ...animalModal,
+                          form: {
+                            ...animalModal.form,
+                            estado: e.target.value as EstadoAnimal,
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
+                    >
+                      <option value="En Hotel">En Hotel</option>
+                      <option value="Vendido">Vendido</option>
+                      <option value="Baja">Baja</option>
+                    </select>
+                  </div>
+                </div>
+
+                {targetLot && (
+                  <div className="p-3 rounded-md bg-[#EDF7EF] border border-[#B7E4C7] text-xs text-[#1B4332] space-y-1.5 tabular-nums">
+                    <div className="flex justify-between">
+                      <span>Sumatoria del lote {targetLot.id} ({otherLotAnimals.length + 1}/{targetLot.cabezas} cab.):</span>
+                      <strong className="font-mono">
+                        {formatKg(projectedLotSumKg)}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-[#3C5145]">
+                      <span>Peso total en pestaña Lotes:</span>
+                      <span className="font-mono">
+                        {formatKg(targetLot.pesoTotalKg)}{' '}
+                        {Math.abs(projectedDiffKg) >= 0.05 && (
+                          <strong className="text-amber-700">
+                            ({projectedDiffKg > 0 ? '+' : ''}
+                            {formatKg(projectedDiffKg)})
+                          </strong>
+                        )}
+                      </span>
+                    </div>
+                    <label className="flex items-center gap-2 pt-1 text-[11px] font-medium text-[#1B4332] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={animalModal.syncPesoLote}
+                        onChange={(e) =>
+                          setAnimalModal({
+                            ...animalModal,
+                            syncPesoLote: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        Sincronizar Peso Total de {targetLot.id} ({formatKg(projectedLotSumKg)}) al guardar
+                      </span>
+                    </label>
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    ID / Arete *
+                    Observaciones
                   </label>
                   <input
                     type="text"
-                    required
-                    value={animalModal.form.id}
-                    onChange={(e) =>
-                      setAnimalModal({
-                        ...animalModal,
-                        form: { ...animalModal.form, id: e.target.value },
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Lote *
-                  </label>
-                  <select
-                    value={animalModal.form.loteId}
-                    onChange={(e) => {
-                      const chosenLot = lotesPropios.find(
-                        (l) => l.id === e.target.value
-                      );
-                      setAnimalModal({
-                        ...animalModal,
-                        form: {
-                          ...animalModal.form,
-                          loteId: e.target.value,
-                          integranteId:
-                            chosenLot?.integranteId ??
-                            animalModal.form.integranteId,
-                        },
-                      });
-                    }}
-                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
-                  >
-                    {lotesPropios.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.id}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Integrante
-                  </label>
-                  <select
-                    value={animalModal.form.integranteId}
+                    value={animalModal.form.observaciones ?? ''}
                     onChange={(e) =>
                       setAnimalModal({
                         ...animalModal,
                         form: {
                           ...animalModal.form,
-                          integranteId: e.target.value,
+                          observaciones: e.target.value,
                         },
                       })
                     }
-                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
-                  >
-                    {integrantes.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.id} — {i.nombre}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Fecha de Ingreso
-                  </label>
-                  <input
-                    type="date"
-                    value={animalModal.form.fechaIngreso}
-                    onChange={(e) =>
-                      setAnimalModal({
-                        ...animalModal,
-                        form: {
-                          ...animalModal.form,
-                          fechaIngreso: e.target.value,
-                        },
-                      })
-                    }
+                    placeholder="Novedades sanitarias, marcas o notas"
                     className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="animal-raza-select"
-                    className="block text-xs font-semibold text-[#1B4332] mb-1"
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#E4EBE6]">
+                  <button
+                    type="button"
+                    onClick={() => setAnimalModal(null)}
+                    className="px-4 py-2 text-xs font-medium rounded-md border border-[#CBD7CE] text-[#3C5145] hover:bg-[#F4F7F5] cursor-pointer"
                   >
-                    Raza *
-                  </label>
-                  <RazaGanadoSelect
-                    id="animal-raza-select"
-                    value={animalModal.form.raza}
-                    onChange={(raza) =>
-                      setAnimalModal({
-                        ...animalModal,
-                        form: { ...animalModal.form, raza },
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Sexo *
-                  </label>
-                  <select
-                    value={animalModal.form.sexo}
-                    onChange={(e) =>
-                      setAnimalModal({
-                        ...animalModal,
-                        form: {
-                          ...animalModal.form,
-                          sexo: e.target.value as SexoAnimal,
-                        },
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-semibold rounded-md bg-[#40916C] hover:bg-[#2D6A4F] text-white cursor-pointer"
                   >
-                    <option value="Macho">Macho</option>
-                    <option value="Hembra">Hembra</option>
-                    <option value="Mixto">Mixto</option>
-                  </select>
+                    Guardar Animal
+                  </button>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Peso de Ingreso (kg)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.1"
-                    value={animalModal.form.pesoIngresoKg}
-                    onChange={(e) =>
-                      setAnimalModal({
-                        ...animalModal,
-                        form: {
-                          ...animalModal.form,
-                          pesoIngresoKg: Math.max(
-                            0,
-                            Number(e.target.value) || 0
-                          ),
-                        },
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                    Estado *
-                  </label>
-                  <select
-                    value={animalModal.form.estado}
-                    onChange={(e) =>
-                      setAnimalModal({
-                        ...animalModal,
-                        form: {
-                          ...animalModal.form,
-                          estado: e.target.value as EstadoAnimal,
-                        },
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md bg-white"
-                  >
-                    <option value="En Hotel">En Hotel</option>
-                    <option value="Vendido">Vendido</option>
-                    <option value="Baja">Baja</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#1B4332] mb-1">
-                  Observaciones
-                </label>
-                <input
-                  type="text"
-                  value={animalModal.form.observaciones ?? ''}
-                  onChange={(e) =>
-                    setAnimalModal({
-                      ...animalModal,
-                      form: {
-                        ...animalModal.form,
-                        observaciones: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Novedades sanitarias, marcas o notas"
-                  className="w-full px-3 py-2 text-sm border border-[#CBD7CE] rounded-md"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#E4EBE6]">
-                <button
-                  type="button"
-                  onClick={() => setAnimalModal(null)}
-                  className="px-4 py-2 text-xs font-medium rounded-md border border-[#CBD7CE] text-[#3C5145] hover:bg-[#F4F7F5] cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-semibold rounded-md bg-[#40916C] hover:bg-[#2D6A4F] text-white cursor-pointer"
-                >
-                  Guardar Animal
-                </button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal Confirmación de Eliminación */}
       {confirmDelete && (

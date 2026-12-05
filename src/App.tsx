@@ -446,7 +446,7 @@ export default function App() {
               loteId: targetLote.id,
               integranteId: targetLote.integranteId,
               fechaIngreso: targetLote.fechaCompra,
-              raza: 'Cebú Comercial',
+              raza: targetLote.raza || 'Cebú Comercial',
               sexo: 'Macho',
               pesoIngresoKg: avgWeight,
               estado: 'Vendido',

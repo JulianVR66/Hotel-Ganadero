@@ -24,6 +24,7 @@ export const CATEGORIA_OTRA = 'Otra (escribir)';
 
 export const RAZAS_GANADO = [
   'Cebú Comercial',
+  'Varias Razas / Lote Mixto',
   'Brahman',
   'Brahman Rojo',
   'Nelore',
@@ -36,11 +37,22 @@ export const RAZAS_GANADO = [
   'Brangus',
   'Braford',
   'Angus',
+  'Aberdeen Angus',
+  'Red Angus',
   'Charolais',
   'Limousin',
+  'Hereford',
+  'Santa Gertrudis',
+  'Beefmaster',
   'Senepol',
+  'Red Poll',
+  'Wagyu',
   'Romosinuano',
   'Blanco Orejinegro (BON)',
+  'Costeño con Cuernos',
+  'Sanmartinero',
+  'Hartón del Valle',
+  'Lucerna',
   'Normando',
   'Holstein',
   'Jersey',
@@ -96,9 +108,11 @@ export interface LotePropio {
   fechaCompra: string; // YYYY-MM-DD
   proveedor: string;
   categoria: string;
+  raza?: string;
   cabezas: number;
   pesoTotalKg: number;
   precioKg: number;
+  fletePorCabeza?: number;
   fleteComision: number;
   costoTotalPuesto: number;
   cabezasVendidas: number;
@@ -164,6 +178,7 @@ export interface LoteAumento {
   socioId: string;
   fechaIngreso: string;
   categoria: string;
+  raza?: string;
   descripcionLote: string;
   cabezas: number;
   pesoInicialKg: number;

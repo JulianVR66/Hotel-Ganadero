@@ -247,6 +247,30 @@ export function getRefuerzoAlertInfo(
   };
 }
 
+export function calcFleteTotal(
+  cabezas: number,
+  fletePorCabeza: number
+): number {
+  const cab = Math.max(0, Number(cabezas) || 0);
+  const tarifa = Math.max(0, Number(fletePorCabeza) || 0);
+  return Math.round(cab * tarifa);
+}
+
+export function getFletePorCabeza(
+  lote: Pick<LotePropio, 'cabezas' | 'fleteComision' | 'fletePorCabeza'>
+): number {
+  if (
+    typeof lote.fletePorCabeza === 'number' &&
+    Number.isFinite(lote.fletePorCabeza) &&
+    lote.fletePorCabeza >= 0
+  ) {
+    return lote.fletePorCabeza;
+  }
+  return lote.cabezas > 0
+    ? Math.round((lote.fleteComision || 0) / lote.cabezas)
+    : 0;
+}
+
 export function calcCostoPuesto(
   pesoTotalKg: number,
   precioKg: number,

@@ -5,6 +5,7 @@ import {
   LocalBackupSnapshot,
   LocalStoragePaths,
 } from '../types/cattle';
+import { getFletePorCabeza } from './format';
 
 const STORAGE_DATA_KEY = 'hotel_ganadero_pro_data_v1';
 const STORAGE_SNAPSHOTS_KEY = 'hotel_ganadero_pro_snapshots_v1';
@@ -23,12 +24,17 @@ export function hasStoredBrowserState(): boolean {
 
 function normalizeClientState(parsed: Partial<AppDataState>): AppDataState {
   const lotesPropios = Array.isArray(parsed.lotesPropios)
-    ? parsed.lotesPropios
+    ? parsed.lotesPropios.map((l) => ({
+        ...l,
+        raza: l.raza || 'Cebú Comercial',
+        fletePorCabeza: getFletePorCabeza(l),
+      }))
     : [];
   const lotesAumento = Array.isArray(parsed.lotesAumento)
     ? parsed.lotesAumento.map((l) => ({
         ...l,
         categoria: l.categoria || 'Novillos Levante',
+        raza: l.raza || 'Cebú Comercial',
       }))
     : [];
 

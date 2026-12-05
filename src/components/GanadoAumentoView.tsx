@@ -33,6 +33,7 @@ import {
 } from '../utils/format';
 import { CsvSection } from '../utils/excel';
 import { CategorySelect } from './CategorySelect';
+import { RazaGanadoSelect } from './RazaGanadoSelect';
 import { LotOption, PesajesSection } from './PesajesSection';
 import { SanidadSection } from './SanidadSection';
 import { SanidadAlertsBanner } from './SanidadAlertsBanner';
@@ -144,6 +145,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
           l.id.toLowerCase().includes(q) ||
           l.descripcionLote.toLowerCase().includes(q) ||
           (l.categoria || '').toLowerCase().includes(q) ||
+          (l.raza || '').toLowerCase().includes(q) ||
           socioNombre.includes(q)
         );
       }
@@ -297,6 +299,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
         socioId,
         fechaIngreso: new Date().toISOString().slice(0, 10),
         categoria: 'Novillos Levante',
+        raza: 'Cebú Comercial',
         descripcionLote: 'Lote al Aumento 50%',
         cabezas: 10,
         pesoInicialKg: 2000,
@@ -753,7 +756,10 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-[#3C5145] whitespace-nowrap">
-                            {lote.categoria || 'Novillos Levante'}
+                            <div>{lote.categoria || 'Novillos Levante'}</div>
+                            <div className="text-[11px] text-[#52665A]">
+                              {lote.raza || 'Cebú Comercial'}
+                            </div>
                           </td>
                           <td className="py-2.5 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
                             {lote.fechaIngreso}
@@ -929,6 +935,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                                       ...lote,
                                       categoria:
                                         lote.categoria || 'Novillos Levante',
+                                      raza: lote.raza || 'Cebú Comercial',
                                     },
                                   })
                                 }
@@ -1173,6 +1180,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                     ...loteModal.form,
                     categoria:
                       loteModal.form.categoria.trim() || 'Novillos Levante',
+                    raza: (loteModal.form.raza ?? '').trim() || 'Cebú Comercial',
                   },
                   loteModal.isNew
                 );
@@ -1228,7 +1236,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label
                     htmlFor="lote-aumento-categoria"
                     className="block text-xs font-semibold text-[#1B4332] mb-1"
@@ -1242,6 +1250,25 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                       setLoteModal({
                         ...loteModal,
                         form: { ...loteModal.form, categoria: cat },
+                      })
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="lote-aumento-raza"
+                    className="block text-xs font-semibold text-[#1B4332] mb-1"
+                  >
+                    Raza del Ganado *
+                  </label>
+                  <RazaGanadoSelect
+                    id="lote-aumento-raza"
+                    value={loteModal.form.raza || 'Cebú Comercial'}
+                    onChange={(raza) =>
+                      setLoteModal({
+                        ...loteModal,
+                        form: { ...loteModal.form, raza },
                       })
                     }
                   />

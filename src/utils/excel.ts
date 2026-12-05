@@ -17,9 +17,11 @@ import {
 } from '../types/cattle';
 import {
   calcCostoPuesto,
+  calcFleteTotal,
   calcMetricasAumento,
   calcResumenPorIntegrante,
   calcUtilidadLotePropio,
+  getFletePorCabeza,
   getLineaGastoLabel,
   resolveSanidadOwnerId,
 } from './format';
@@ -311,6 +313,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
 
   for (const lote of state.lotesPropios) {
     const integ = integranteMap.get(lote.integranteId);
+    const fletePorCabeza = getFletePorCabeza(lote);
     integrantesConLotes.add(lote.integranteId);
     lotesRows.push({
       'ID Integrante': lote.integranteId,
@@ -320,10 +323,12 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
       'Fecha Compra': lote.fechaCompra,
       Proveedor: lote.proveedor,
       Categoria: lote.categoria,
+      Raza: lote.raza || 'Cebú Comercial',
       Cabezas: lote.cabezas,
       'Peso Total (kg)': lote.pesoTotalKg,
       'Precio / kg': lote.precioKg,
-      'Flete / Comision': lote.fleteComision,
+      'Flete / Cabeza': fletePorCabeza,
+      'Flete Total': lote.fleteComision,
       'Costo Total Puesto': lote.costoTotalPuesto,
       'Cabezas Vendidas': lote.cabezasVendidas,
       'Ingreso Neto Venta': lote.ingresoNetoVenta,
@@ -344,10 +349,12 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
         'Fecha Compra': integ.creadoEn,
         Proveedor: '',
         Categoria: '',
+        Raza: '',
         Cabezas: 0,
         'Peso Total (kg)': 0,
         'Precio / kg': 0,
-        'Flete / Comision': 0,
+        'Flete / Cabeza': 0,
+        'Flete Total': 0,
         'Costo Total Puesto': 0,
         'Cabezas Vendidas': 0,
         'Ingreso Neto Venta': 0,
@@ -386,6 +393,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
       'ID Lote': lote.id,
       'Fecha Ingreso': lote.fechaIngreso,
       Categoria: lote.categoria || 'Novillos Levante',
+      Raza: lote.raza || 'Cebú Comercial',
       'Descripcion Lote': lote.descripcionLote,
       Cabezas: lote.cabezas,
       'Peso Inicial (kg)': lote.pesoInicialKg,
@@ -414,6 +422,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
         'ID Lote': '',
         'Fecha Ingreso': socio.creadoEn,
         Categoria: '',
+        Raza: '',
         'Descripcion Lote': '',
         Cabezas: 0,
         'Peso Inicial (kg)': 0,
@@ -513,7 +522,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
   const sanidadEndRow = 1 + Math.max(1, sanidadRows.length);
   const ventasEndRow = 1 + Math.max(1, ventasRows.length);
 
-  // 1. Hoja Ganado Propio Familia (con fórmulas y conexión a Ventas_Detalle)
+  // 1. Hoja Ganado Propio Familia (con fórmulas de flete por cabeza, peso conectado a Animales Propios y Ventas_Detalle)
   const propioSheetData: Array<Record<string, unknown>> =
     lotesRows.length > 0
       ? [
@@ -526,14 +535,16 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
             'Fecha Compra': '',
             Proveedor: '',
             Categoria: '',
+            Raza: '',
             Cabezas: lotesRows.reduce((s, r) => s + Number(r.Cabezas || 0), 0),
             'Peso Total (kg)': lotesRows.reduce(
               (s, r) => s + Number(r['Peso Total (kg)'] || 0),
               0
             ),
             'Precio / kg': '',
-            'Flete / Comision': lotesRows.reduce(
-              (s, r) => s + Number(r['Flete / Comision'] || 0),
+            'Flete / Cabeza': '',
+            'Flete Total': lotesRows.reduce(
+              (s, r) => s + Number(r['Flete Total'] || 0),
               0
             ),
             'Costo Total Puesto': lotesRows.reduce(
@@ -566,10 +577,12 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
             'Fecha Compra': '',
             Proveedor: '',
             Categoria: '',
+            Raza: '',
             Cabezas: 0,
             'Peso Total (kg)': 0,
             'Precio / kg': 0,
-            'Flete / Comision': 0,
+            'Flete / Cabeza': 0,
+            'Flete Total': 0,
             'Costo Total Puesto': 0,
             'Cabezas Vendidas': 0,
             'Ingreso Neto Venta': 0,
@@ -580,53 +593,89 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
           },
         ];
 
+  const animalesPorLoteResumen = new Map<string, { count: number; sumKg: number }>();
+  for (const a of state.animalesPropios) {
+    const prev = animalesPorLoteResumen.get(a.loteId) ?? { count: 0, sumKg: 0 };
+    animalesPorLoteResumen.set(a.loteId, {
+      count: prev.count + 1,
+      sumKg: Math.round((prev.sumKg + (a.pesoIngresoKg || 0)) * 10) / 10,
+    });
+  }
+
   const wsPropio = XLSX.utils.json_to_sheet(propioSheetData);
   lotesRows.forEach((row, idx) => {
     const r = idx + 2;
+    const loteId = String(row['ID Lote'] ?? '');
+    const cachedCabezas = Number(row.Cabezas || 0);
+    const cachedPeso = Number(row['Peso Total (kg)'] || 0);
+    const cachedFleteTotal = Number(row['Flete Total'] || 0);
     const cachedCosto = Number(row['Costo Total Puesto'] || 0);
     const cachedVendidas = Number(row['Cabezas Vendidas'] || 0);
     const cachedIngreso = Number(row['Ingreso Neto Venta'] || 0);
     const cachedUtilidad = Number(row['Utilidad Neta'] || 0);
+    const lotStats = animalesPorLoteResumen.get(loteId);
+    const canLinkWeightToAnimales =
+      Boolean(loteId) &&
+      (!lotStats ||
+        (lotStats.count === cachedCabezas &&
+          Math.abs(lotStats.sumKg - cachedPeso) < 0.05));
+
+    if (canLinkWeightToAnimales && animalesRows.length > 0) {
+      setFormulaCell(
+        wsPropio,
+        r,
+        9,
+        `IF(D${r}="",0,IF(AND(I${r}>0,COUNTIF('Animales Propios'!$B$2:$B$${animalesEndRow},D${r})=I${r}),SUMIF('Animales Propios'!$B$2:$B$${animalesEndRow},D${r},'Animales Propios'!$H$2:$H$${animalesEndRow}),${cachedPeso}))`,
+        cachedPeso
+      );
+    }
 
     setFormulaCell(
       wsPropio,
       r,
-      11,
-      `IF(D${r}="",0,ROUND(I${r}*J${r}+K${r},0))`,
+      12,
+      `IF(D${r}="",0,ROUND(I${r}*L${r},0))`,
+      cachedFleteTotal
+    );
+    setFormulaCell(
+      wsPropio,
+      r,
+      13,
+      `IF(D${r}="",0,ROUND(J${r}*K${r}+M${r},0))`,
       cachedCosto
     );
     setFormulaCell(
       wsPropio,
       r,
-      12,
+      14,
       `IF(D${r}="",0,IF(COUNTIF('Ventas_Detalle'!$E$2:$E$${ventasEndRow},D${r})>0,SUMIF('Ventas_Detalle'!$E$2:$E$${ventasEndRow},D${r},'Ventas_Detalle'!$G$2:$G$${ventasEndRow}),${cachedVendidas}))`,
       cachedVendidas
     );
     setFormulaCell(
       wsPropio,
       r,
-      13,
+      15,
       `IF(D${r}="",0,IF(COUNTIF('Ventas_Detalle'!$E$2:$E$${ventasEndRow},D${r})>0,SUMIF('Ventas_Detalle'!$E$2:$E$${ventasEndRow},D${r},'Ventas_Detalle'!$J$2:$J$${ventasEndRow}),${cachedIngreso}))`,
       cachedIngreso
     );
     setFormulaCell(
       wsPropio,
       r,
-      14,
-      `IF(D${r}="",0,IF(N${r}>0,N${r}-L${r},0))`,
+      16,
+      `IF(D${r}="",0,IF(P${r}>0,P${r}-N${r},0))`,
       cachedUtilidad
     );
   });
   if (lotesRows.length > 0) {
     const totR = propioEndRow + 1;
     const sumCols: Array<{ col: number; letter: string; key: string }> = [
-      { col: 7, letter: 'H', key: 'Cabezas' },
-      { col: 8, letter: 'I', key: 'Peso Total (kg)' },
-      { col: 10, letter: 'K', key: 'Flete / Comision' },
-      { col: 11, letter: 'L', key: 'Costo Total Puesto' },
-      { col: 12, letter: 'M', key: 'Cabezas Vendidas' },
-      { col: 13, letter: 'N', key: 'Ingreso Neto Venta' },
-      { col: 14, letter: 'O', key: 'Utilidad Neta' },
+      { col: 8, letter: 'I', key: 'Cabezas' },
+      { col: 9, letter: 'J', key: 'Peso Total (kg)' },
+      { col: 12, letter: 'M', key: 'Flete Total' },
+      { col: 13, letter: 'N', key: 'Costo Total Puesto' },
+      { col: 14, letter: 'O', key: 'Cabezas Vendidas' },
+      { col: 15, letter: 'P', key: 'Ingreso Neto Venta' },
+      { col: 16, letter: 'Q', key: 'Utilidad Neta' },
     ];
     for (const sc of sumCols) {
       const totalVal = lotesRows.reduce((s, r) => s + Number(r[sc.key] || 0), 0);
@@ -647,10 +696,12 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
     { wch: 13 },
     { wch: 18 },
     { wch: 24 },
+    { wch: 20 },
     { wch: 10 },
     { wch: 15 },
     { wch: 14 },
-    { wch: 16 },
+    { wch: 15 },
+    { wch: 15 },
     { wch: 18 },
     { wch: 16 },
     { wch: 18 },
@@ -725,6 +776,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
             'ID Lote': '',
             'Fecha Ingreso': '',
             Categoria: '',
+            Raza: '',
             'Descripcion Lote': '',
             Cabezas: aumentoRows.reduce((s, r) => s + Number(r.Cabezas || 0), 0),
             'Peso Inicial (kg)': aumentoRows.reduce(
@@ -781,6 +833,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
             'ID Lote': '',
             'Fecha Ingreso': '',
             Categoria: '',
+            Raza: '',
             'Descripcion Lote': '',
             Cabezas: 0,
             'Peso Inicial (kg)': 0,
@@ -806,60 +859,60 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
     setFormulaCell(
       wsAumento,
       r,
-      12,
-      `IF(J${r}>0,MAX(0,ROUND(J${r}-I${r},1)),0)`,
+      13,
+      `IF(K${r}>0,MAX(0,ROUND(K${r}-J${r},1)),0)`,
       Number(row['Kilos Ganados'] || 0)
     );
     setFormulaCell(
       wsAumento,
       r,
-      13,
-      `IF(M${r}>0,ROUND(M${r}*(L${r}/100),1),0)`,
+      14,
+      `IF(N${r}>0,ROUND(N${r}*(M${r}/100),1),0)`,
       Number(row['Kilos Socio'] || 0)
     );
     setFormulaCell(
       wsAumento,
       r,
-      14,
-      `IF(M${r}>0,ROUND(M${r}-N${r},1),0)`,
+      15,
+      `IF(N${r}>0,ROUND(N${r}-O${r},1),0)`,
       Number(row['Kilos Finca'] || 0)
     );
     setFormulaCell(
       wsAumento,
       r,
-      15,
-      `ROUND(N${r}*K${r},0)`,
+      16,
+      `ROUND(O${r}*L${r},0)`,
       Number(row['Valor Bruto Socio'] || 0)
     );
     setFormulaCell(
       wsAumento,
       r,
-      17,
-      `ROUND(P${r}-Q${r},0)`,
+      18,
+      `ROUND(Q${r}-R${r},0)`,
       Number(row['Neto a Pagar Socio'] || 0)
     );
     setFormulaCell(
       wsAumento,
       r,
-      19,
-      `ROUND(R${r}-S${r},0)`,
+      20,
+      `ROUND(S${r}-T${r},0)`,
       Number(row['Saldo Pendiente'] || 0)
     );
   });
   if (aumentoRows.length > 0) {
     const totR = aumentoEndRow + 1;
     const sumCols: Array<{ col: number; letter: string; key: string }> = [
-      { col: 7, letter: 'H', key: 'Cabezas' },
-      { col: 8, letter: 'I', key: 'Peso Inicial (kg)' },
-      { col: 9, letter: 'J', key: 'Peso Venta (kg)' },
-      { col: 12, letter: 'M', key: 'Kilos Ganados' },
-      { col: 13, letter: 'N', key: 'Kilos Socio' },
-      { col: 14, letter: 'O', key: 'Kilos Finca' },
-      { col: 15, letter: 'P', key: 'Valor Bruto Socio' },
-      { col: 16, letter: 'Q', key: 'Deducciones' },
-      { col: 17, letter: 'R', key: 'Neto a Pagar Socio' },
-      { col: 18, letter: 'S', key: 'Pagos Realizados' },
-      { col: 19, letter: 'T', key: 'Saldo Pendiente' },
+      { col: 8, letter: 'I', key: 'Cabezas' },
+      { col: 9, letter: 'J', key: 'Peso Inicial (kg)' },
+      { col: 10, letter: 'K', key: 'Peso Venta (kg)' },
+      { col: 13, letter: 'N', key: 'Kilos Ganados' },
+      { col: 14, letter: 'O', key: 'Kilos Socio' },
+      { col: 15, letter: 'P', key: 'Kilos Finca' },
+      { col: 16, letter: 'Q', key: 'Valor Bruto Socio' },
+      { col: 17, letter: 'R', key: 'Deducciones' },
+      { col: 18, letter: 'S', key: 'Neto a Pagar Socio' },
+      { col: 19, letter: 'T', key: 'Pagos Realizados' },
+      { col: 20, letter: 'U', key: 'Saldo Pendiente' },
     ];
     for (const sc of sumCols) {
       const totalVal = aumentoRows.reduce((s, r) => s + Number(r[sc.key] || 0), 0);
@@ -879,6 +932,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
     { wch: 11 },
     { wch: 13 },
     { wch: 24 },
+    { wch: 20 },
     { wch: 24 },
     { wch: 10 },
     { wch: 16 },
@@ -959,28 +1013,28 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
       wsResumen,
       r,
       5,
-      `MAX(SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$M$2:$M$${propioEndRow}),COUNTIFS('Animales Propios'!$C$2:$C$${animalesEndRow},A${r},'Animales Propios'!$I$2:$I$${animalesEndRow},"Vendido"))`,
+      `MAX(SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$O$2:$O$${propioEndRow}),COUNTIFS('Animales Propios'!$C$2:$C$${animalesEndRow},A${r},'Animales Propios'!$I$2:$I$${animalesEndRow},"Vendido"))`,
       row.cabezasVendidas
     );
     setFormulaCell(
       wsResumen,
       r,
       4,
-      `MAX(0,SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$H$2:$H$${propioEndRow})-F${r}-COUNTIFS('Animales Propios'!$C$2:$C$${animalesEndRow},A${r},'Animales Propios'!$I$2:$I$${animalesEndRow},"Baja"))`,
+      `MAX(0,SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$I$2:$I$${propioEndRow})-F${r}-COUNTIFS('Animales Propios'!$C$2:$C$${animalesEndRow},A${r},'Animales Propios'!$I$2:$I$${animalesEndRow},"Baja"))`,
       row.cabezasActivas
     );
     setFormulaCell(
       wsResumen,
       r,
       6,
-      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$I$2:$I$${propioEndRow})`,
+      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$J$2:$J$${propioEndRow})`,
       row.kilosIngreso
     );
     setFormulaCell(
       wsResumen,
       r,
       7,
-      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$L$2:$L$${propioEndRow})`,
+      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$N$2:$N$${propioEndRow})`,
       row.costoPuesto
     );
     setFormulaCell(
@@ -994,14 +1048,14 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
       wsResumen,
       r,
       9,
-      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$N$2:$N$${propioEndRow})`,
+      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$P$2:$P$${propioEndRow})`,
       row.ingresoVenta
     );
     setFormulaCell(
       wsResumen,
       r,
       10,
-      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$O$2:$O$${propioEndRow})`,
+      `SUMIF('Ganado Propio Familia'!$A$2:$A$${propioEndRow},A${r},'Ganado Propio Familia'!$Q$2:$Q$${propioEndRow})`,
       row.utilidadNeta
     );
   });
@@ -1080,7 +1134,7 @@ export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
       wsPesajes,
       r,
       8,
-      `IF(A${r}="Ganado Propio / Familia",IF(D${r}<>"",IFERROR(INDEX('Animales Propios'!$H$2:$H$${animalesEndRow},MATCH(D${r},'Animales Propios'!$A$2:$A$${animalesEndRow},0)),0),IFERROR(INDEX('Ganado Propio Familia'!$I$2:$I$${propioEndRow},MATCH(C${r},'Ganado Propio Familia'!$D$2:$D$${propioEndRow},0)),0)),IFERROR(INDEX('Ganado al Aumento 50%'!$I$2:$I$${aumentoEndRow},MATCH(C${r},'Ganado al Aumento 50%'!$D$2:$D$${aumentoEndRow},0)),0))`,
+      `IF(A${r}="Ganado Propio / Familia",IF(D${r}<>"",IFERROR(INDEX('Animales Propios'!$H$2:$H$${animalesEndRow},MATCH(D${r},'Animales Propios'!$A$2:$A$${animalesEndRow},0)),0),IFERROR(INDEX('Ganado Propio Familia'!$J$2:$J$${propioEndRow},MATCH(C${r},'Ganado Propio Familia'!$D$2:$D$${propioEndRow},0)),0)),IFERROR(INDEX('Ganado al Aumento 50%'!$J$2:$J$${aumentoEndRow},MATCH(C${r},'Ganado al Aumento 50%'!$D$2:$D$${aumentoEndRow},0)),0))`,
       pesoBase
     );
     setFormulaCell(wsPesajes, r, 9, `ROUND(H${r}-I${r},1)`, kilosGanados);
@@ -1344,10 +1398,12 @@ function buildSectionWorksheet(
       'Fecha Compra': l.fechaCompra,
       Proveedor: l.proveedor,
       Categoria: l.categoria,
+      Raza: l.raza || 'Cebú Comercial',
       Cabezas: l.cabezas,
       'Peso Total (kg)': l.pesoTotalKg,
       'Precio / kg': l.precioKg,
-      'Flete / Comision': l.fleteComision,
+      'Flete / Cabeza': getFletePorCabeza(l),
+      'Flete Total': l.fleteComision,
       'Costo Total Puesto': l.costoTotalPuesto,
       'Cabezas Vendidas': l.cabezasVendidas,
       'Ingreso Neto Venta': l.ingresoNetoVenta,
@@ -1382,6 +1438,7 @@ function buildSectionWorksheet(
         'ID Lote': l.id,
         'Fecha Ingreso': l.fechaIngreso,
         Categoria: l.categoria || 'Novillos Levante',
+        Raza: l.raza || 'Cebú Comercial',
         'Descripcion Lote': l.descripcionLote,
         Cabezas: l.cabezas,
         'Peso Inicial (kg)': l.pesoInicialKg,
@@ -1507,10 +1564,12 @@ function buildSectionWorksheet(
       'Fecha Compra',
       'Proveedor',
       'Categoria',
+      'Raza',
       'Cabezas',
       'Peso Total (kg)',
       'Precio / kg',
-      'Flete / Comision',
+      'Flete / Cabeza',
+      'Flete Total',
       'Costo Total Puesto',
       'Cabezas Vendidas',
       'Ingreso Neto Venta',
@@ -1551,6 +1610,7 @@ function buildSectionWorksheet(
       'ID Lote',
       'Fecha Ingreso',
       'Categoria',
+      'Raza',
       'Descripcion Lote',
       'Cabezas',
       'Peso Inicial (kg)',
@@ -1639,31 +1699,33 @@ export async function exportSectionToXlsx(
       for (let r = 2; r <= lastRow; r++) {
         const loteId = String(ws[XLSX.utils.encode_cell({ r: r - 1, c: 3 })]?.v ?? '');
         if (!loteId) continue;
-        const costoV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 11 })]?.v ?? 0);
-        const ingV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 13 })]?.v ?? 0);
-        const utilV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 14 })]?.v ?? 0);
-        setFormulaCell(ws, r, 11, `ROUND(I${r}*J${r}+K${r},0)`, costoV);
-        setFormulaCell(ws, r, 14, `IF(N${r}>0,N${r}-L${r},0)`, utilV);
+        const fleteV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 12 })]?.v ?? 0);
+        const costoV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 13 })]?.v ?? 0);
+        const ingV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 15 })]?.v ?? 0);
+        const utilV = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 16 })]?.v ?? 0);
+        setFormulaCell(ws, r, 12, `ROUND(I${r}*L${r},0)`, fleteV);
+        setFormulaCell(ws, r, 13, `ROUND(J${r}*K${r}+M${r},0)`, costoV);
+        setFormulaCell(ws, r, 16, `IF(P${r}>0,P${r}-N${r},0)`, utilV);
         if (ingV > 0) {
-          ws[XLSX.utils.encode_cell({ r: r - 1, c: 13 })].v = ingV;
+          ws[XLSX.utils.encode_cell({ r: r - 1, c: 15 })].v = ingV;
         }
       }
     } else if (section === 'aumento') {
       for (let r = 2; r <= lastRow; r++) {
         const loteId = String(ws[XLSX.utils.encode_cell({ r: r - 1, c: 2 })]?.v ?? '');
         if (!loteId) continue;
-        const kgGan = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 11 })]?.v ?? 0);
-        const kgSoc = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 12 })]?.v ?? 0);
-        const kgFin = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 13 })]?.v ?? 0);
-        const valBru = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 14 })]?.v ?? 0);
-        const netoPag = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 16 })]?.v ?? 0);
-        const saldoP = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 18 })]?.v ?? 0);
-        setFormulaCell(ws, r, 11, `IF(I${r}>0,MAX(0,ROUND(I${r}-H${r},1)),0)`, kgGan);
-        setFormulaCell(ws, r, 12, `IF(L${r}>0,ROUND(L${r}*(K${r}/100),1),0)`, kgSoc);
-        setFormulaCell(ws, r, 13, `IF(L${r}>0,ROUND(L${r}-M${r},1),0)`, kgFin);
-        setFormulaCell(ws, r, 14, `ROUND(M${r}*J${r},0)`, valBru);
-        setFormulaCell(ws, r, 16, `ROUND(O${r}-P${r},0)`, netoPag);
-        setFormulaCell(ws, r, 18, `ROUND(Q${r}-R${r},0)`, saldoP);
+        const kgGan = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 12 })]?.v ?? 0);
+        const kgSoc = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 13 })]?.v ?? 0);
+        const kgFin = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 14 })]?.v ?? 0);
+        const valBru = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 15 })]?.v ?? 0);
+        const netoPag = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 17 })]?.v ?? 0);
+        const saldoP = Number(ws[XLSX.utils.encode_cell({ r: r - 1, c: 19 })]?.v ?? 0);
+        setFormulaCell(ws, r, 12, `IF(J${r}>0,MAX(0,ROUND(J${r}-I${r},1)),0)`, kgGan);
+        setFormulaCell(ws, r, 13, `IF(M${r}>0,ROUND(M${r}*(L${r}/100),1),0)`, kgSoc);
+        setFormulaCell(ws, r, 14, `IF(M${r}>0,ROUND(M${r}-N${r},1),0)`, kgFin);
+        setFormulaCell(ws, r, 15, `ROUND(N${r}*K${r},0)`, valBru);
+        setFormulaCell(ws, r, 17, `ROUND(P${r}-Q${r},0)`, netoPag);
+        setFormulaCell(ws, r, 19, `ROUND(R${r}-S${r},0)`, saldoP);
       }
     } else if (section === 'pesajes') {
       for (let r = 2; r <= lastRow; r++) {
@@ -1841,10 +1903,20 @@ function parsePropioSheetRows(
         getField(row, ['Precio / kg', 'Precio/kg', 'Precio kg', 'Precio'])
       )
     );
-    const fleteComision = Math.max(
+    const fletePorCabRaw = parseLocalizedNumber(
+      getField(row, [
+        'Flete / Cabeza',
+        'Flete/Cabeza',
+        'Flete por Cabeza',
+        'Flete Cabeza',
+      ]),
+      -1
+    );
+    const fleteTotalRaw = Math.max(
       0,
       parseLocalizedNumber(
         getField(row, [
+          'Flete Total',
           'Flete / Comision',
           'Flete/Comision',
           'Flete',
@@ -1852,6 +1924,16 @@ function parsePropioSheetRows(
         ])
       )
     );
+    const fletePorCabeza =
+      fletePorCabRaw >= 0
+        ? Math.round(fletePorCabRaw)
+        : cabezas > 0
+        ? Math.round(fleteTotalRaw / cabezas)
+        : 0;
+    const fleteComision =
+      fleteTotalRaw > 0
+        ? Math.round(fleteTotalRaw)
+        : calcFleteTotal(cabezas, fletePorCabeza);
     const costoRaw = parseLocalizedNumber(
       getField(row, ['Costo Total Puesto', 'Costo Puesto', 'Costo Total']),
       -1
@@ -1894,9 +1976,14 @@ function parsePropioSheetRows(
           String(
             getField(row, ['Categoria', 'Tipo Ganado']) ?? 'Novillos Levante'
           ).trim() || 'Novillos Levante',
+        raza:
+          String(
+            getField(row, ['Raza', 'Raza Ganado']) ?? 'Cebú Comercial'
+          ).trim() || 'Cebú Comercial',
         cabezas,
         pesoTotalKg,
         precioKg,
+        fletePorCabeza,
         fleteComision,
         costoTotalPuesto,
         cabezasVendidas,
@@ -2047,6 +2134,10 @@ function parseAumentoSheetRows(
           String(
             getField(row, ['Categoria', 'Tipo Ganado']) ?? 'Novillos Levante'
           ).trim() || 'Novillos Levante',
+        raza:
+          String(
+            getField(row, ['Raza', 'Raza Ganado']) ?? 'Cebú Comercial'
+          ).trim() || 'Cebú Comercial',
         descripcionLote:
           String(
             getField(row, ['Descripcion Lote', 'Descripcion', 'Detalle']) ??
@@ -2315,7 +2406,11 @@ export async function parseImportFile(
         version: data.version || 'v8-pro',
         lastSavedAt: new Date().toISOString(),
         integrantes: data.integrantes,
-        lotesPropios: data.lotesPropios,
+        lotesPropios: data.lotesPropios.map((l) => ({
+          ...l,
+          raza: l.raza || 'Cebú Comercial',
+          fletePorCabeza: getFletePorCabeza(l),
+        })),
         animalesPropios: Array.isArray(data.animalesPropios)
           ? data.animalesPropios
           : [],
@@ -2329,6 +2424,7 @@ export async function parseImportFile(
           ? data.lotesAumento.map((l) => ({
               ...l,
               categoria: l.categoria || 'Novillos Levante',
+              raza: l.raza || 'Cebú Comercial',
             }))
           : [],
         pesajes: Array.isArray(data.pesajes) ? data.pesajes : [],
