@@ -21,6 +21,8 @@ interface TopHeaderProps {
   onExportXlsx: () => void;
   onExportSectionXlsx: (section: CsvSection) => void;
   onExportCsv: (section: CsvSection) => void;
+  onExportAllCsvZip: () => void;
+  onExportCompleteBundle: () => void;
   onSelectImportFile: (file: File) => void;
 }
 
@@ -42,6 +44,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onExportXlsx,
   onExportSectionXlsx,
   onExportCsv,
+  onExportAllCsvZip,
+  onExportCompleteBundle,
   onSelectImportFile,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -124,6 +128,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               onExportFullXlsx={onExportXlsx}
               onExportSectionXlsx={onExportSectionXlsx}
               onExportCsv={onExportCsv}
+              onExportAllCsvZip={onExportAllCsvZip}
+              onExportCompleteBundle={onExportCompleteBundle}
             />
 
             <button

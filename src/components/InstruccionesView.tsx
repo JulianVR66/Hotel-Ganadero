@@ -153,14 +153,15 @@ export const InstruccionesView: React.FC<InstruccionesViewProps> = ({
           3. Compatibilidad con Excel (.xlsx y .csv)
         </h2>
         <p className="text-xs text-[#3C5145] leading-relaxed">
-          Al hacer clic en <strong>Descargar .xlsx</strong> en la barra superior, el
-          navegador abre la ventana del Explorador de Archivos de Windows para
-          elegir la carpeta donde guardar tu libro de Excel con 8 hojas
-          estructuradas (incluyendo <strong>Ventas_Detalle</strong>,{' '}
-          <strong>Pesajes</strong> y <strong>Gastos_Sanidad</strong>). Si editas ese
-          archivo en Excel y lo vuelves a subir con <strong>Cargar .xlsx</strong>, la
-          aplicación valida los datos y crea automáticamente un respaldo local previo
-          antes de aplicar los cambios.
+          Al hacer clic en <strong>Exportar (.xlsx / .csv)</strong> en la barra
+          superior, puedes descargar el libro completo de Excel (8 hojas), una
+          tabla individual en <code>.xlsx</code> o <code>.csv</code>, todas las
+          tablas en <code>.csv</code> o el paquete completo <strong>Todo (.zip)</strong>{' '}
+          con todos los archivos de la aplicación listos para abrir o importar en
+          Excel, eligiendo la carpeta en Windows. Si editas cualquier{' '}
+          <code>.xlsx</code> o <code>.csv</code> y lo vuelves a subir con{' '}
+          <strong>Cargar .xlsx</strong>, la aplicación valida los datos y crea
+          automáticamente un respaldo local previo antes de aplicar los cambios.
         </p>
 
         <div className="overflow-x-auto border border-[#E4EBE6] rounded-md">

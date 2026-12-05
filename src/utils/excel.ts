@@ -258,9 +258,127 @@ export function buildInstructionRows(): Array<Record<string, string>> {
   ];
 }
 
-export async function exportToXlsx(
-  state: AppDataState
-): Promise<ExportFileResult> {
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function getDosDateTime(date = new Date()): { dosTime: number; dosDate: number } {
+  const year = Math.max(1980, date.getFullYear());
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const hours = date.getHours();
+  const minutes = date.getMinutes();
+  const seconds = Math.floor(date.getSeconds() / 2);
+  const dosTime = (hours << 11) | (minutes << 5) | seconds;
+  const dosDate = ((year - 1980) << 9) | (month << 5) | day;
+  return { dosTime, dosDate };
+}
+
+function createZipBlob(
+  entries: Array<{ name: string; bytes: Uint8Array }>
+): Blob {
+  const encoder = new TextEncoder();
+  const { dosTime, dosDate } = getDosDateTime();
+  const localChunks: Uint8Array[] = [];
+  const centralChunks: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const data = entry.bytes;
+    const crc = computeCrc32(data);
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true); // version needed
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    lv.setUint16(8, 0, true); // store (no compression)
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    localChunks.push(localHeader, data);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true); // version made by
+    cv.setUint16(6, 20, true); // version needed
+    cv.setUint16(8, 0x0800, true); // UTF-8 filename flag
+    cv.setUint16(10, 0, true); // store
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    centralChunks.push(centralHeader);
+    offset += localHeader.length + data.length;
+  }
+
+  const centralSize = centralChunks.reduce((acc, c) => acc + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const blobParts: BlobPart[] = [
+    ...localChunks.map((c) => new Uint8Array(c)),
+    ...centralChunks.map((c) => new Uint8Array(c)),
+    new Uint8Array(eocd),
+  ];
+
+  return new Blob(blobParts, { type: 'application/zip' });
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function buildFullWorkbook(state: AppDataState): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
 
   const integranteMap = new Map(state.integrantes.map((i) => [i.id, i]));
@@ -772,6 +890,13 @@ export async function exportToXlsx(
   wsInstrucciones['!cols'] = [{ wch: 34 }, { wch: 68 }, { wch: 68 }];
   XLSX.utils.book_append_sheet(wb, wsInstrucciones, 'Instrucciones');
 
+  return wb;
+}
+
+export async function exportToXlsx(
+  state: AppDataState
+): Promise<ExportFileResult> {
+  const wb = buildFullWorkbook(state);
   const datePart = new Date().toISOString().slice(0, 10);
   const fileName = `Finanzas_Hotel_Ganadero_${datePart}.xlsx`;
   const xlsxBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
@@ -973,27 +1098,122 @@ function buildSectionWorksheet(
     }));
   }
 
+  const emptyHeadersBySection: Record<CsvSection, string[]> = {
+    propio: [
+      'ID Integrante',
+      'Nombre Integrante',
+      'Tipo / Parentesco',
+      'ID Lote',
+      'Fecha Compra',
+      'Proveedor',
+      'Categoria',
+      'Cabezas',
+      'Peso Total (kg)',
+      'Precio / kg',
+      'Flete / Comision',
+      'Costo Total Puesto',
+      'Cabezas Vendidas',
+      'Ingreso Neto Venta',
+      'Utilidad Neta',
+      'Fecha Venta',
+      'Comprador',
+      'Observaciones',
+    ],
+    animales: [
+      'ID / Arete',
+      'Lote',
+      'ID Integrante',
+      'Integrante',
+      'Fecha Ingreso',
+      'Raza',
+      'Sexo',
+      'Peso Ingreso (kg)',
+      'Estado',
+      'Observaciones',
+    ],
+    ventas: [
+      'ID Venta',
+      'Fecha',
+      'ID Integrante',
+      'Nombre Integrante',
+      'Lote',
+      'Arete / Detalle',
+      'Cabezas',
+      'Peso Salida (kg)',
+      'Precio Venta / kg',
+      'Ingreso Neto',
+      'Comprador',
+      'Observaciones',
+    ],
+    aumento: [
+      'ID Socio',
+      'Nombre Socio',
+      'ID Lote',
+      'Fecha Ingreso',
+      'Categoria',
+      'Descripcion Lote',
+      'Cabezas',
+      'Peso Inicial (kg)',
+      'Peso Venta (kg)',
+      'Precio Venta / kg',
+      '% Socio',
+      'Kilos Ganados',
+      'Kilos Socio',
+      'Kilos Finca',
+      'Valor Bruto Socio',
+      'Deducciones',
+      'Neto a Pagar Socio',
+      'Pagos Realizados',
+      'Saldo Pendiente',
+      'Observaciones',
+    ],
+    pesajes: [
+      'Linea',
+      'ID Pesaje',
+      'Lote',
+      'Arete / Animal',
+      'Fecha',
+      'Cabezas',
+      'Peso Registrado (kg)',
+      'Peso Base (kg)',
+      'Kilos Ganados Acum.',
+      'Observaciones',
+    ],
+    sanidad: [
+      'ID Registro',
+      'Fecha',
+      'Linea',
+      'ID Integrante / Socio',
+      'Integrante / Socio',
+      'Lote',
+      'Animal / Arete',
+      'Rubro / Categoria',
+      'Producto / Detalle',
+      'Cabezas',
+      'Proxima Aplicacion',
+      'Valor / Monto',
+      'Medio de Pago',
+      'Observaciones',
+    ],
+    resumen: [
+      'ID',
+      'Nombre',
+      'Tipo / Parentesco',
+      'Lotes',
+      'Cabezas Activas',
+      'Cabezas Vendidas',
+      'Kilos de Ingreso',
+      'Costo Puesto',
+      'Gastos / Sanidad',
+      'Ingreso por Venta',
+      'Utilidad Neta',
+    ],
+  };
+
   const ws =
     rows.length > 0
       ? XLSX.utils.json_to_sheet(rows)
-      : section === 'ventas'
-      ? XLSX.utils.aoa_to_sheet([
-          [
-            'ID Venta',
-            'Fecha',
-            'ID Integrante',
-            'Nombre Integrante',
-            'Lote',
-            'Arete / Detalle',
-            'Cabezas',
-            'Peso Salida (kg)',
-            'Precio Venta / kg',
-            'Ingreso Neto',
-            'Comprador',
-            'Observaciones',
-          ],
-        ])
-      : XLSX.utils.aoa_to_sheet([['Sin registros disponibles']]);
+      : XLSX.utils.aoa_to_sheet([emptyHeadersBySection[section]]);
 
   if (rows.length > 0) {
     const colKeys = Object.keys(rows[0]);
@@ -1064,6 +1284,107 @@ export async function exportSectionToCsv(
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  return { saved: true, fileName, usedPicker: false };
+}
+
+function buildAllCsvZipEntries(
+  state: AppDataState
+): Array<{ name: string; bytes: Uint8Array }> {
+  const encoder = new TextEncoder();
+  const sections: Array<{ section: CsvSection; fileName: string }> = [
+    { section: 'propio', fileName: '01_Ganado_Propio_Familia.csv' },
+    { section: 'animales', fileName: '02_Animales_Propios_Aretes.csv' },
+    { section: 'ventas', fileName: '03_Ventas_Detalle.csv' },
+    { section: 'aumento', fileName: '04_Ganado_al_Aumento_50.csv' },
+    { section: 'pesajes', fileName: '05_Pesajes.csv' },
+    { section: 'sanidad', fileName: '06_Gastos_Sanidad.csv' },
+    { section: 'resumen', fileName: '07_Resumen_Independiente.csv' },
+  ];
+
+  const entries = sections.map(({ section, fileName }) => {
+    const { ws } = buildSectionWorksheet(section, state);
+    const csv = XLSX.utils.sheet_to_csv(ws);
+    return {
+      name: fileName,
+      bytes: encoder.encode('\uFEFF' + csv),
+    };
+  });
+
+  const wsInstrucciones = XLSX.utils.json_to_sheet(buildInstructionRows());
+  entries.push({
+    name: '08_Instrucciones.csv',
+    bytes: encoder.encode('\uFEFF' + XLSX.utils.sheet_to_csv(wsInstrucciones)),
+  });
+
+  return entries;
+}
+
+export async function exportAllCsvZip(
+  state: AppDataState
+): Promise<ExportFileResult> {
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName = `Hotel_Ganadero_Todos_CSV_${datePart}.zip`;
+  const zipBlob = createZipBlob(buildAllCsvZipEntries(state));
+
+  const pickerRes = await saveBlobWithPicker(
+    zipBlob,
+    fileName,
+    'Archivo comprimido ZIP con tablas CSV (.zip)',
+    'application/zip',
+    '.zip'
+  );
+  if (pickerRes) {
+    return pickerRes;
+  }
+
+  triggerBlobDownload(zipBlob, fileName);
+  return { saved: true, fileName, usedPicker: false };
+}
+
+export async function exportAllCompleteBundleZip(
+  state: AppDataState
+): Promise<ExportFileResult> {
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName = `Hotel_Ganadero_Archivos_Completos_${datePart}.zip`;
+  const encoder = new TextEncoder();
+
+  const wb = buildFullWorkbook(state);
+  const xlsxBuffer = XLSX.write(wb, {
+    bookType: 'xlsx',
+    type: 'array',
+  }) as ArrayBuffer;
+
+  const csvEntries = buildAllCsvZipEntries(state).map((entry) => ({
+    name: `csv_por_tabla/${entry.name}`,
+    bytes: entry.bytes,
+  }));
+
+  const jsonBytes = encoder.encode(JSON.stringify(state, null, 2));
+
+  const zipBlob = createZipBlob([
+    {
+      name: `Finanzas_Hotel_Ganadero_${datePart}.xlsx`,
+      bytes: new Uint8Array(xlsxBuffer),
+    },
+    ...csvEntries,
+    {
+      name: `respaldo_completo/hotel_ganadero_datos_${datePart}.json`,
+      bytes: jsonBytes,
+    },
+  ]);
+
+  const pickerRes = await saveBlobWithPicker(
+    zipBlob,
+    fileName,
+    'Paquete completo Excel y CSV (.zip)',
+    'application/zip',
+    '.zip'
+  );
+  if (pickerRes) {
+    return pickerRes;
+  }
+
+  triggerBlobDownload(zipBlob, fileName);
   return { saved: true, fileName, usedPicker: false };
 }
 
