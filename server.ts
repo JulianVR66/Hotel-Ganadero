@@ -11,6 +11,7 @@ interface PersistedAppState {
   integrantes: unknown[];
   lotesPropios: unknown[];
   animalesPropios: unknown[];
+  ventasPropios?: unknown[];
   sociosAumento: unknown[];
   lotesAumento: unknown[];
   pesajes: unknown[];
@@ -148,6 +149,7 @@ function normalizeState(input: PersistedAppState): PersistedAppState {
     integrantes: input.integrantes,
     lotesPropios: input.lotesPropios,
     animalesPropios: input.animalesPropios,
+    ventasPropios: Array.isArray(input.ventasPropios) ? input.ventasPropios : [],
     sociosAumento: Array.isArray(input.sociosAumento) ? input.sociosAumento : [],
     lotesAumento: Array.isArray(input.lotesAumento) ? input.lotesAumento : [],
     pesajes: Array.isArray(input.pesajes) ? input.pesajes : [],

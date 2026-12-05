@@ -14,9 +14,10 @@ import {
   PesajeRecord,
 } from '../types/cattle';
 import {
-  diffDaysBetween,
+  calcGdpInfo,
   formatKg,
   generateNextPesajeId,
+  getTodayIsoDate,
 } from '../utils/format';
 
 export interface LotOption {
@@ -88,26 +89,39 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
 
         const pesoBase = animal ? animal.pesoIngresoKg : lot?.pesoBaseKg ?? 0;
         const fechaBase = animal ? animal.fechaIngreso : lot?.fechaIngreso ?? '';
-        const kilosGanadosAcum = p.pesoTotalKg - pesoBase;
+        const gdpCum = calcGdpInfo(
+          pesoBase,
+          p.pesoTotalKg,
+          fechaBase,
+          p.fecha,
+          p.cabezasPesadas
+        );
+        const gdpInterval = prev
+          ? calcGdpInfo(
+              prev.pesoTotalKg,
+              p.pesoTotalKg,
+              prev.fecha,
+              p.fecha,
+              p.cabezasPesadas
+            )
+          : null;
         const variacionAnterior = prev ? p.pesoTotalKg - prev.pesoTotalKg : null;
         const promedioCab =
           p.cabezasPesadas > 0 ? p.pesoTotalKg / p.cabezasPesadas : 0;
-        const dias = diffDaysBetween(fechaBase, p.fecha);
-        const gdpTotal =
-          dias > 0 && p.cabezasPesadas > 0
-            ? kilosGanadosAcum / (dias * p.cabezasPesadas)
-            : null;
 
         return {
           pesaje: p,
           lot,
           animal,
           pesoBase,
-          kilosGanadosAcum,
+          kilosGanadosAcum: gdpCum.kilosGanados,
           variacionAnterior,
           promedioCab,
-          dias,
-          gdpTotal,
+          dias: gdpCum.dias,
+          gdpTotal: gdpCum.gdpKgDia,
+          gdpGramos: gdpCum.gdpGramosDia,
+          rendimientoPct: gdpCum.rendimientoPct,
+          gdpInterval,
         };
       })
       .reverse();
@@ -145,6 +159,39 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
     searchQuery,
   ]);
 
+  const filterGdpSummary = useMemo(() => {
+    const validGdps = filteredRows
+      .map((r) => r.gdpTotal)
+      .filter((v): v is number => v !== null);
+    const validYields = filteredRows
+      .map((r) => r.rendimientoPct)
+      .filter((v): v is number => v !== null);
+    const seenUnits = new Set<string>();
+    let latestGainSum = 0;
+    for (const r of filteredRows) {
+      const unitKey = `${r.pesaje.loteId}::${r.pesaje.animalId || 'LOTE'}`;
+      if (!seenUnits.has(unitKey)) {
+        seenUnits.add(unitKey);
+        latestGainSum += r.kilosGanadosAcum;
+      }
+    }
+    const avgGdpKg =
+      validGdps.length > 0
+        ? validGdps.reduce((a, b) => a + b, 0) / validGdps.length
+        : null;
+    const avgYieldPct =
+      validYields.length > 0
+        ? validYields.reduce((a, b) => a + b, 0) / validYields.length
+        : null;
+    return {
+      avgGdpKg,
+      avgGdpGramos: avgGdpKg !== null ? Math.round(avgGdpKg * 1000) : null,
+      avgYieldPct,
+      latestGainSum,
+      unitsCount: seenUnits.size,
+    };
+  }, [filteredRows]);
+
   const openNewPesaje = () => {
     const defaultLot =
       (filterLoteId !== 'ALL' ? lotMap.get(filterLoteId) : undefined) ??
@@ -159,7 +206,7 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
         linea,
         loteId: defaultLot.id,
         animalId: undefined,
-        fecha: new Date().toISOString().slice(0, 10),
+        fecha: getTodayIsoDate(),
         cabezasPesadas: defaultLot.cabezas,
         pesoTotalKg: defaultLot.pesoBaseKg,
         observaciones: '',
@@ -181,12 +228,21 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
     const pesoBase = animal
       ? animal.pesoIngresoKg
       : selectedModalLot?.pesoBaseKg ?? 0;
-    const ganancia = modal.form.pesoTotalKg - pesoBase;
+    const fechaBase = animal
+      ? animal.fechaIngreso
+      : selectedModalLot?.fechaIngreso ?? '';
+    const gdp = calcGdpInfo(
+      pesoBase,
+      modal.form.pesoTotalKg,
+      fechaBase,
+      modal.form.fecha,
+      modal.form.cabezasPesadas
+    );
     const prom =
       modal.form.cabezasPesadas > 0
         ? modal.form.pesoTotalKg / modal.form.cabezasPesadas
         : 0;
-    return { pesoBase, ganancia, prom };
+    return { pesoBase, ganancia: gdp.kilosGanados, prom, gdp };
   }, [modal, animalMap, selectedModalLot]);
 
   return (
@@ -244,120 +300,194 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
           </button>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-[#EDF7EF] text-[#1B4332] border-b border-[#D4DFD7]">
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ID</th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Fecha</th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                  Lote / Categoría
-                </th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                  {linea === 'propio' ? 'Integrante / Alcance' : 'Socio'}
-                </th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Cab.
-                </th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Peso Base
-                </th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Peso Registrado
-                </th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Prom./Cab
-                </th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Ganancia Acum.
-                </th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Vs. Anterior
-                </th>
-                <th className="py-2.5 px-3 font-semibold">Observaciones</th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                  Acciones
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E8EFEA]">
-              {filteredRows.map(
-                ({
-                  pesaje,
-                  lot,
-                  pesoBase,
-                  kilosGanadosAcum,
-                  variacionAnterior,
-                  promedioCab,
-                  gdpTotal,
-                }) => (
-                  <tr key={pesaje.id} className="hover:bg-[#F7FAF8]">
-                    <td className="py-2.5 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                      {pesaje.id}
-                    </td>
-                    <td className="py-2.5 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
-                      {pesaje.fecha}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <div className="font-mono font-medium text-[#111C16]">
-                        {pesaje.loteId}
-                        {pesaje.animalId ? ` · Arete ${pesaje.animalId}` : ''}
-                      </div>
-                      <div className="text-[11px] text-[#52665A]">
-                        {lot?.categoria ?? '—'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <div className="text-[#111C16]">
-                        {lot?.ownerName ?? '—'}
-                      </div>
-                      <div className="text-[11px] text-[#52665A]">
-                        {pesaje.animalId ? 'Pesaje individual' : 'Pesaje de lote completo'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {pesaje.cabezasPesadas}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#52665A]">
-                      {formatKg(pesoBase)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1B4332]">
-                      {formatKg(pesaje.pesoTotalKg)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatKg(promedioCab)}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                        kilosGanadosAcum >= 0 ? 'text-[#1B4332]' : 'text-red-700'
-                      }`}
-                    >
-                      <div>
-                        {kilosGanadosAcum > 0 ? '+' : ''}
-                        {formatKg(kilosGanadosAcum)}
-                      </div>
-                      {gdpTotal !== null && (
-                        <div className="text-[11px] font-normal text-[#52665A]">
-                          {gdpTotal.toFixed(2)} kg/cab/día
+        <div className="space-y-3">
+          <div className="mx-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-[#F4F8F5] border border-[#D4DFD7] rounded-md p-3 text-xs tabular-nums">
+            <div>
+              <span className="text-[#52665A]">GDP promedio del filtro:</span>{' '}
+              <strong className="font-mono text-[#1B4332]">
+                {filterGdpSummary.avgGdpKg !== null
+                  ? `${filterGdpSummary.avgGdpKg.toFixed(2)} kg/cab/día (${filterGdpSummary.avgGdpGramos} g/día)`
+                  : 'Sin días transcurridos'}
+              </strong>
+            </div>
+            <div>
+              <span className="text-[#52665A]">Rendimiento en peso prom.:</span>{' '}
+              <strong className="font-mono text-[#1B4332]">
+                {filterGdpSummary.avgYieldPct !== null
+                  ? `${filterGdpSummary.avgYieldPct >= 0 ? '+' : ''}${filterGdpSummary.avgYieldPct.toFixed(1)}%`
+                  : '—'}
+              </strong>
+            </div>
+            <div>
+              <span className="text-[#52665A]">
+                Ganancia acum. ({filterGdpSummary.unitsCount} lote/arete):
+              </span>{' '}
+              <strong
+                className={`font-mono ${
+                  filterGdpSummary.latestGainSum >= 0
+                    ? 'text-[#1B4332]'
+                    : 'text-red-700'
+                }`}
+              >
+                {filterGdpSummary.latestGainSum > 0 ? '+' : ''}
+                {formatKg(filterGdpSummary.latestGainSum)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#EDF7EF] text-[#1B4332] border-b border-[#D4DFD7]">
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">ID</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Fecha</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                    Lote / Categoría
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                    {linea === 'propio' ? 'Integrante / Alcance' : 'Socio'}
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Cab.
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Peso Base
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Peso Registrado
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Prom./Cab
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Ganancia Acum.
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    GDP / Rendimiento
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Vs. Anterior
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold">Observaciones</th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                    Acciones
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E8EFEA]">
+                {filteredRows.map(
+                  ({
+                    pesaje,
+                    lot,
+                    pesoBase,
+                    kilosGanadosAcum,
+                    variacionAnterior,
+                    promedioCab,
+                    dias,
+                    gdpTotal,
+                    gdpGramos,
+                    rendimientoPct,
+                    gdpInterval,
+                  }) => (
+                    <tr key={pesaje.id} className="hover:bg-[#F7FAF8]">
+                      <td className="py-2.5 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
+                        {pesaje.id}
+                      </td>
+                      <td className="py-2.5 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
+                        {pesaje.fecha}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="font-mono font-medium text-[#111C16]">
+                          {pesaje.loteId}
+                          {pesaje.animalId ? ` · Arete ${pesaje.animalId}` : ''}
                         </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                      {variacionAnterior === null ? (
-                        <span className="text-[#6B7D72]">1er pesaje</span>
-                      ) : (
-                        <span
-                          className={
-                            variacionAnterior >= 0
-                              ? 'text-[#1B4332] font-medium'
-                              : 'text-red-700 font-medium'
-                          }
-                        >
-                          {variacionAnterior > 0 ? '+' : ''}
-                          {formatKg(variacionAnterior)}
-                        </span>
-                      )}
-                    </td>
+                        <div className="text-[11px] text-[#52665A]">
+                          {lot?.categoria ?? '—'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="text-[#111C16]">
+                          {lot?.ownerName ?? '—'}
+                        </div>
+                        <div className="text-[11px] text-[#52665A]">
+                          {pesaje.animalId ? 'Pesaje individual' : 'Pesaje de lote completo'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {pesaje.cabezasPesadas}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#52665A]">
+                        {formatKg(pesoBase)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#1B4332]">
+                        {formatKg(pesaje.pesoTotalKg)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatKg(promedioCab)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                          kilosGanadosAcum >= 0 ? 'text-[#1B4332]' : 'text-red-700'
+                        }`}
+                      >
+                        <div>
+                          {kilosGanadosAcum > 0 ? '+' : ''}
+                          {formatKg(kilosGanadosAcum)}
+                        </div>
+                        {dias > 0 && (
+                          <div className="text-[11px] font-normal text-[#52665A]">
+                            {dias} días
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {gdpTotal !== null ? (
+                          <div>
+                            <div
+                              className={`font-semibold ${
+                                gdpTotal >= 0 ? 'text-[#1B4332]' : 'text-red-700'
+                              }`}
+                            >
+                              {gdpTotal.toFixed(2)} kg/cab/d
+                            </div>
+                            <div className="text-[11px] text-[#52665A]">
+                              {gdpGramos} g/d
+                              {rendimientoPct !== null
+                                ? ` · ${rendimientoPct >= 0 ? '+' : ''}${rendimientoPct.toFixed(1)}%`
+                                : ''}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[#6B7D72]">
+                            {rendimientoPct !== null
+                              ? `${rendimientoPct >= 0 ? '+' : ''}${rendimientoPct.toFixed(1)}%`
+                              : '—'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        {variacionAnterior === null ? (
+                          <span className="text-[#6B7D72]">1er pesaje</span>
+                        ) : (
+                          <div>
+                            <div
+                              className={
+                                variacionAnterior >= 0
+                                  ? 'text-[#1B4332] font-medium'
+                                  : 'text-red-700 font-medium'
+                              }
+                            >
+                              {variacionAnterior > 0 ? '+' : ''}
+                              {formatKg(variacionAnterior)}
+                            </div>
+                            {gdpInterval?.gdpKgDia !== null && gdpInterval && (
+                              <div className="text-[11px] text-[#52665A]">
+                                {gdpInterval.gdpKgDia.toFixed(2)} kg/cab/d
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
                     <td className="py-2.5 px-3 text-[#52665A] max-w-xs truncate">
                       {pesaje.observaciones || '—'}
                     </td>
@@ -388,6 +518,7 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -578,7 +709,7 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
                 />
               </div>
 
-              <div className="p-3 rounded-md bg-[#EDF7EF] border border-[#B7E4C7] grid grid-cols-3 gap-2 text-xs text-[#1B4332] tabular-nums">
+              <div className="p-3 rounded-md bg-[#EDF7EF] border border-[#B7E4C7] grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-[#1B4332] tabular-nums">
                 <div>
                   Base: <strong className="font-mono">{formatKg(modalPreview.pesoBase)}</strong>
                 </div>
@@ -590,6 +721,26 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
                   <strong className="font-mono">
                     {modalPreview.ganancia > 0 ? '+' : ''}
                     {formatKg(modalPreview.ganancia)}
+                  </strong>
+                </div>
+                <div>
+                  Días:{' '}
+                  <strong className="font-mono">{modalPreview.gdp.dias}</strong>
+                </div>
+                <div>
+                  GDP:{' '}
+                  <strong className="font-mono">
+                    {modalPreview.gdp.gdpKgDia !== null
+                      ? `${modalPreview.gdp.gdpKgDia.toFixed(2)} kg/d (${modalPreview.gdp.gdpGramosDia} g)`
+                      : '—'}
+                  </strong>
+                </div>
+                <div>
+                  Rendimiento:{' '}
+                  <strong className="font-mono">
+                    {modalPreview.gdp.rendimientoPct !== null
+                      ? `${modalPreview.gdp.rendimientoPct >= 0 ? '+' : ''}${modalPreview.gdp.rendimientoPct.toFixed(1)}%`
+                      : '—'}
                   </strong>
                 </div>
               </div>

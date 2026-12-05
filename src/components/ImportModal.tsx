@@ -90,6 +90,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC]">
                     Gastos y Sanidad: <strong>{preview.sanidadGastosCount}</strong>
                   </div>
+                  <div className="bg-white/80 px-3 py-2 rounded border border-[#D8F3DC] col-span-2">
+                    Ventas Detalladas por Arete:{' '}
+                    <strong>{preview.ventasPropiosCount}</strong>
+                  </div>
                 </div>
               </div>
 

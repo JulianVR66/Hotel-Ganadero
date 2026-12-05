@@ -21,11 +21,11 @@ export const InstruccionesView: React.FC<InstruccionesViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white border border-[#D4DFD7] rounded-lg p-5">
         <div>
           <h1 className="text-xl font-bold text-[#1B4332]">
-            5. Instrucciones de Operación y Excel
+            4. Instrucciones de Operación y Excel
           </h1>
           <p className="text-sm text-[#3C5145] mt-1">
-            Guía fija de reglas de negocio, fórmulas contables, Gastos y Sanidad,
-            respaldos automáticos y compatibilidad completa con .xlsx y .csv.
+            Guía fija de reglas de negocio, fórmulas contables, refuerzos
+            sanitarios, GDP, comprobantes PDF y compatibilidad con .xlsx y .csv.
           </p>
         </div>
 
@@ -91,14 +91,14 @@ export const InstruccionesView: React.FC<InstruccionesViewProps> = ({
 
             <div className="border-t border-[#E4EBE6] pt-3">
               <h3 className="font-semibold text-[#1B4332]">
-                Línea 3 y 4 — Resumen Independiente y Gastos y Sanidad
+                Línea 3 — Resumen Independiente y Control Sanitario Interno
               </h3>
               <p className="text-xs text-[#3C5145] mt-1">
                 <strong>Resumen Independiente</strong> consolida Ganado Propio /
                 Familia mostrando también sus gastos vinculados sin cargos de hotel.{' '}
-                <strong>Gastos y Sanidad</strong> centraliza vacunas, purgas, baños,
-                sal, alimentos, fletes y mano de obra vinculados a cada línea, lote o
-                animal puntual.
+                <strong>Sanidad y Gastos</strong> se gestiona directamente dentro de
+                Línea 1 y Línea 2 (con alertas visuales de refuerzos pendientes),
+                junto con la ganancia diaria de peso (GDP) y comprobantes imprimibles en PDF.
               </p>
             </div>
           </div>
@@ -153,8 +153,10 @@ export const InstruccionesView: React.FC<InstruccionesViewProps> = ({
           3. Compatibilidad con Excel (.xlsx y .csv)
         </h2>
         <p className="text-xs text-[#3C5145] leading-relaxed">
-          Al hacer clic en <strong>Descargar .xlsx</strong> en la barra superior se
-          genera un libro de Excel con 7 hojas estructuradas (incluyendo{' '}
+          Al hacer clic en <strong>Descargar .xlsx</strong> en la barra superior, el
+          navegador abre la ventana del Explorador de Archivos de Windows para
+          elegir la carpeta donde guardar tu libro de Excel con 8 hojas
+          estructuradas (incluyendo <strong>Ventas_Detalle</strong>,{' '}
           <strong>Pesajes</strong> y <strong>Gastos_Sanidad</strong>). Si editas ese
           archivo en Excel y lo vuelves a subir con <strong>Cargar .xlsx</strong>, la
           aplicación valida los datos y crea automáticamente un respaldo local previo
@@ -237,6 +239,18 @@ export const InstruccionesView: React.FC<InstruccionesViewProps> = ({
                   ID Registro, Fecha, Linea, ID Integrante / Socio, Integrante / Socio,
                   Lote, Animal / Arete, Rubro / Categoria, Producto / Detalle, Cabezas,
                   Proxima Aplicacion, Valor / Monto, Medio de Pago, Observaciones
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2.5 px-3 font-mono font-semibold">
+                  Ventas_Detalle
+                </td>
+                <td className="py-2.5 px-3">
+                  Historial detallado de ventas parciales por arete y lote (Línea 1)
+                </td>
+                <td className="py-2.5 px-3">
+                  ID Venta, Fecha, ID Integrante, Integrante, Lote, Arete / Detalle,
+                  Cabezas, Peso Salida (kg), Precio/kg Venta, Ingreso Neto, Comprador
                 </td>
               </tr>
               <tr>

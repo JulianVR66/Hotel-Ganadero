@@ -10,6 +10,7 @@ import {
   SIN_LOTE_ID,
   SanidadGastoRecord,
   SocioAumento,
+  VentaParcialPropio,
 } from '../types/cattle';
 
 export function formatCurrency(value: number): string {
@@ -129,12 +130,121 @@ export function generateNextSanidadId(registros: SanidadGastoRecord[]): string {
   );
 }
 
+export function generateNextVentaPropioId(ventas: VentaParcialPropio[]): string {
+  return nextSequentialId(
+    ventas.map((v) => v.id),
+    'VEN',
+    2
+  );
+}
+
+export function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function diffDaysBetween(startDate: string, endDate: string): number {
   if (!startDate || !endDate) return 0;
   const start = new Date(`${startDate}T00:00:00`);
   const end = new Date(`${endDate}T00:00:00`);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
   return Math.max(0, Math.round((end.getTime() - start.getTime()) / 86400000));
+}
+
+export function diffSignedDaysBetween(
+  fromDate: string,
+  toDate: string
+): number | null {
+  if (!fromDate || !toDate) return null;
+  const start = new Date(`${fromDate.slice(0, 10)}T00:00:00`);
+  const end = new Date(`${toDate.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  return Math.round((end.getTime() - start.getTime()) / 86400000);
+}
+
+export interface GdpMetrics {
+  dias: number;
+  kilosGanados: number;
+  gdpKgDia: number | null;
+  gdpGramosDia: number | null;
+  rendimientoPct: number | null;
+}
+
+export function calcGdpInfo(
+  pesoInicialKg: number,
+  pesoFinalKg: number,
+  fechaInicio: string,
+  fechaFin: string,
+  cabezas = 1
+): GdpMetrics {
+  const dias = diffDaysBetween(fechaInicio, fechaFin);
+  const kilosGanados = pesoFinalKg - pesoInicialKg;
+  const safeCab = Math.max(1, cabezas);
+  const gdpKgDia =
+    dias > 0 ? kilosGanados / (dias * safeCab) : null;
+  const gdpGramosDia =
+    gdpKgDia !== null ? Math.round(gdpKgDia * 1000) : null;
+  const rendimientoPct =
+    pesoInicialKg > 0 ? (kilosGanados / pesoInicialKg) * 100 : null;
+  return {
+    dias,
+    kilosGanados,
+    gdpKgDia,
+    gdpGramosDia,
+    rendimientoPct,
+  };
+}
+
+export interface RefuerzoAlertInfo {
+  status: 'vencido' | 'hoy' | 'proximo' | 'programado';
+  daysDiff: number;
+  badgeText: string;
+  isPendingAlert: boolean;
+}
+
+export function getRefuerzoAlertInfo(
+  proximaAplicacion?: string,
+  todayStr = getTodayIsoDate()
+): RefuerzoAlertInfo | null {
+  const clean = (proximaAplicacion ?? '').trim();
+  if (!clean) return null;
+  const daysDiff = diffSignedDaysBetween(todayStr, clean);
+  if (daysDiff === null) return null;
+
+  if (daysDiff < 0) {
+    const abs = Math.abs(daysDiff);
+    return {
+      status: 'vencido',
+      daysDiff,
+      badgeText: `Vencido hace ${abs} ${abs === 1 ? 'día' : 'días'}`,
+      isPendingAlert: true,
+    };
+  }
+  if (daysDiff === 0) {
+    return {
+      status: 'hoy',
+      daysDiff: 0,
+      badgeText: 'Aplicar hoy',
+      isPendingAlert: true,
+    };
+  }
+  if (daysDiff <= 15) {
+    return {
+      status: 'proximo',
+      daysDiff,
+      badgeText: `En ${daysDiff} ${daysDiff === 1 ? 'día' : 'días'}`,
+      isPendingAlert: true,
+    };
+  }
+  return {
+    status: 'programado',
+    daysDiff,
+    badgeText: `En ${daysDiff} días`,
+    isPendingAlert: false,
+  };
 }
 
 export function calcCostoPuesto(

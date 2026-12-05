@@ -79,6 +79,7 @@ export function createInitialDataState(): AppDataState {
       },
     ],
     animalesPropios: LOTE_01_ANIMALES,
+    ventasPropios: [],
     sociosAumento: [],
     lotesAumento: [],
     pesajes: [],

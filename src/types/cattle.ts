@@ -2,7 +2,6 @@ export type BusinessTab =
   | 'propio'
   | 'aumento'
   | 'resumen'
-  | 'gastos'
   | 'instrucciones';
 
 export type EstadoAnimal = 'En Hotel' | 'Vendido' | 'Baja';
@@ -121,10 +120,27 @@ export interface AnimalPropio {
   observaciones?: string;
 }
 
+export interface VentaParcialPropio {
+  id: string; // VEN-01, VEN-02, ...
+  fecha: string; // YYYY-MM-DD
+  integranteId: string;
+  loteId: string;
+  animalIds: string[];
+  areteDetalle: string;
+  cabezas: number;
+  pesoSalidaKg: number;
+  precioVentaKg: number;
+  ingresoNeto: number;
+  comprador?: string;
+  observaciones?: string;
+}
+
 export interface VentaPropioPayload {
   loteId: string;
   modoAcumulacion: 'sumar' | 'reemplazar';
   cabezasVendidas: number;
+  pesoSalidaKg: number;
+  precioVentaKg: number;
   ingresoNetoVenta: number;
   fechaVenta?: string;
   comprador?: string;
@@ -193,6 +209,7 @@ export interface AppDataState {
   integrantes: Integrante[];
   lotesPropios: LotePropio[];
   animalesPropios: AnimalPropio[];
+  ventasPropios: VentaParcialPropio[];
   sociosAumento: SocioAumento[];
   lotesAumento: LoteAumento[];
   pesajes: PesajeRecord[];

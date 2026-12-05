@@ -16,9 +16,15 @@ import {
   SIN_LOTE_ID,
   SanidadGastoRecord,
 } from '../types/cattle';
-import { formatCurrency, generateNextSanidadId } from '../utils/format';
+import {
+  formatCurrency,
+  generateNextSanidadId,
+  getRefuerzoAlertInfo,
+  getTodayIsoDate,
+} from '../utils/format';
 import { LotOption } from './PesajesSection';
 import { RubroGastoSelect } from './RubroGastoSelect';
+import { SanidadAlertsBanner } from './SanidadAlertsBanner';
 
 interface SanidadSectionProps {
   linea: LineaNegocio;
@@ -57,6 +63,10 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
   );
 
   const lotMap = useMemo(() => new Map(lots.map((l) => [l.id, l])), [lots]);
+  const lotNameMap = useMemo(
+    () => new Map(lots.map((l) => [l.id, l.ownerName])),
+    [lots]
+  );
 
   const availableRubros = useMemo(() => {
     const set = new Set<string>(RUBROS_GASTO_SANIDAD);
@@ -131,7 +141,7 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
         ownerId: defaultLot.ownerId,
         loteId: defaultLot.id,
         animalId: '',
-        fecha: new Date().toISOString().slice(0, 10),
+        fecha: getTodayIsoDate(),
         tipo: 'Sanidad / Vacunas',
         productoDetalle: '',
         cabezasTratadas: defaultLot.cabezas,
@@ -139,6 +149,38 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
         costoTotal: 0,
         medioPago: 'Efectivo / Caja',
         observaciones: '',
+      },
+    });
+  };
+
+  const handleRegisterRefuerzo = (rec: SanidadGastoRecord) => {
+    const lot = lotMap.get(rec.loteId);
+    setModal({
+      isNew: true,
+      form: {
+        id: generateNextSanidadId(allSanidadGastos),
+        linea,
+        ownerId: rec.ownerId ?? lot?.ownerId,
+        loteId: rec.loteId,
+        animalId: rec.animalId ?? '',
+        fecha: getTodayIsoDate(),
+        tipo: rec.tipo,
+        productoDetalle: rec.productoDetalle,
+        cabezasTratadas: rec.cabezasTratadas || lot?.cabezas || 0,
+        proximaAplicacion: '',
+        costoTotal: rec.costoTotal,
+        medioPago: rec.medioPago || 'Efectivo / Caja',
+        observaciones: `Refuerzo de ${rec.id}`,
+      },
+    });
+  };
+
+  const handleEditRecordFromBanner = (rec: SanidadGastoRecord) => {
+    setModal({
+      isNew: false,
+      form: {
+        ...rec,
+        medioPago: rec.medioPago || 'Efectivo / Caja',
       },
     });
   };
@@ -195,6 +237,16 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
             <span>Exportar CSV</span>
           </button>
         </div>
+      </div>
+
+      <div className="px-4">
+        <SanidadAlertsBanner
+          linea={linea}
+          sanidadGastos={allSanidadGastos}
+          lotNameMap={lotNameMap}
+          onRegisterRefuerzo={handleRegisterRefuerzo}
+          onEditRecord={handleEditRecordFromBanner}
+        />
       </div>
 
       {lots.length === 0 ? (
@@ -280,8 +332,35 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
-                      {rec.proximaAplicacion || '—'}
+                    <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                      {(() => {
+                        const alertInfo = getRefuerzoAlertInfo(
+                          rec.proximaAplicacion
+                        );
+                        if (!alertInfo || !rec.proximaAplicacion) {
+                          return <span className="text-[#6B7D72]">—</span>;
+                        }
+                        return (
+                          <div className="space-y-0.5">
+                            <div className="text-[#111C16]">
+                              {rec.proximaAplicacion}
+                            </div>
+                            <span
+                              className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold rounded-full ${
+                                alertInfo.status === 'vencido'
+                                  ? 'bg-red-100 text-red-800'
+                                  : alertInfo.status === 'hoy'
+                                  ? 'bg-amber-200 text-amber-900'
+                                  : alertInfo.status === 'proximo'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-[#EDF7EF] text-[#1B4332]'
+                              }`}
+                            >
+                              {alertInfo.badgeText}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-2.5 px-3 text-[#3C5145] whitespace-nowrap">
                       {rec.medioPago || 'Efectivo / Caja'}

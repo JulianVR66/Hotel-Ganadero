@@ -1,6 +1,5 @@
 import React, { useRef } from 'react';
 import {
-  Download,
   Upload,
   Save,
   FolderOpen,
@@ -8,15 +7,20 @@ import {
 } from 'lucide-react';
 import { BusinessTab } from '../types/cattle';
 import { formatTimeOnly } from '../utils/format';
+import { CsvSection } from '../utils/excel';
+import { ExportMenu, ExportMenuCounts } from './ExportMenu';
 
 interface TopHeaderProps {
   activeTab: BusinessTab;
   onSelectTab: (tab: BusinessTab) => void;
   lastSavedAt: string;
   diskConnected: boolean;
+  exportCounts: ExportMenuCounts;
   onQuickBackupNow: () => void;
   onOpenBackupModal: () => void;
   onExportXlsx: () => void;
+  onExportSectionXlsx: (section: CsvSection) => void;
+  onExportCsv: (section: CsvSection) => void;
   onSelectImportFile: (file: File) => void;
 }
 
@@ -24,8 +28,7 @@ const TABS: Array<{ id: BusinessTab; label: string }> = [
   { id: 'propio', label: '1. Ganado Propio / Familia' },
   { id: 'aumento', label: '2. Ganado al Aumento 50%' },
   { id: 'resumen', label: '3. Resumen Independiente' },
-  { id: 'gastos', label: '4. Gastos y Sanidad' },
-  { id: 'instrucciones', label: '5. Instrucciones' },
+  { id: 'instrucciones', label: '4. Instrucciones' },
 ];
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -33,9 +36,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSelectTab,
   lastSavedAt,
   diskConnected,
+  exportCounts,
   onQuickBackupNow,
   onOpenBackupModal,
   onExportXlsx,
+  onExportSectionXlsx,
+  onExportCsv,
   onSelectImportFile,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -49,7 +55,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-[#1B4332] text-white border-b border-[#143325] shadow-sm">
+    <header className="sticky top-0 z-30 bg-[#1B4332] text-white border-b border-[#143325] shadow-sm print:hidden">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           {/* Zona 1: Marca */}
@@ -83,8 +89,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             })}
           </nav>
 
-          {/* Zona 3: Guardado local + Respaldar ahora + Carpeta + Excel */}
-          <div className="order-2 xl:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0 overflow-x-auto">
+          {/* Zona 3: Guardado local + Respaldar ahora + Carpeta + Exportar .xlsx / .csv */}
+          <div className="order-2 xl:order-3 flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenBackupModal}
@@ -113,14 +119,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <span>Respaldar ahora</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onExportXlsx}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md bg-[#40916C] hover:bg-[#52B788] text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span>Descargar .xlsx</span>
-            </button>
+            <ExportMenu
+              counts={exportCounts}
+              onExportFullXlsx={onExportXlsx}
+              onExportSectionXlsx={onExportSectionXlsx}
+              onExportCsv={onExportCsv}
+            />
 
             <button
               type="button"

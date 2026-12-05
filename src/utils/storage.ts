@@ -40,6 +40,9 @@ function normalizeClientState(parsed: Partial<AppDataState>): AppDataState {
     animalesPropios: Array.isArray(parsed.animalesPropios)
       ? parsed.animalesPropios
       : [],
+    ventasPropios: Array.isArray(parsed.ventasPropios)
+      ? parsed.ventasPropios
+      : [],
     sociosAumento: Array.isArray(parsed.sociosAumento) ? parsed.sociosAumento : [],
     lotesAumento,
     pesajes: Array.isArray(parsed.pesajes) ? parsed.pesajes : [],

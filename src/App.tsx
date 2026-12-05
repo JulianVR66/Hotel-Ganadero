@@ -15,8 +15,10 @@ import {
   SanidadGastoRecord,
   SexoAnimal,
   SocioAumento,
+  VentaParcialPropio,
   VentaPropioPayload,
 } from './types/cattle';
+import { generateNextVentaPropioId } from './utils/format';
 import { createInitialDataState } from './data/initialData';
 import {
   createLocalSnapshot,
@@ -41,6 +43,7 @@ import {
   CsvSection,
   ImportPreviewResult,
   exportSectionToCsv,
+  exportSectionToXlsx,
   exportToXlsx,
   parseImportFile,
 } from './utils/excel';
@@ -48,10 +51,13 @@ import { TopHeader } from './components/TopHeader';
 import { GanadoPropioView } from './components/GanadoPropioView';
 import { GanadoAumentoView } from './components/GanadoAumentoView';
 import { ResumenIndependienteView } from './components/ResumenIndependienteView';
-import { GastosSanidadView } from './components/GastosSanidadView';
 import { InstruccionesView } from './components/InstruccionesView';
 import { BackupModal } from './components/BackupModal';
 import { ImportModal } from './components/ImportModal';
+import {
+  ReceiptModalData,
+  VentaReceiptModal,
+} from './components/VentaReceiptModal';
 
 interface ToastMessage {
   id: number;
@@ -71,6 +77,7 @@ export default function App() {
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [importPreview, setImportPreview] =
     useState<ImportPreviewResult | null>(null);
+  const [receiptData, setReceiptData] = useState<ReceiptModalData | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const latestDataRef = useRef<AppDataState>(data);
@@ -218,6 +225,9 @@ export default function App() {
         animalesPropios: prev.animalesPropios.filter(
           (a) => a.integranteId !== id
         ),
+        ventasPropios: prev.ventasPropios.filter(
+          (v) => v.integranteId !== id && !removedLotIds.has(v.loteId)
+        ),
         pesajes: prev.pesajes.filter(
           (p) => !(p.linea === 'propio' && removedLotIds.has(p.loteId))
         ),
@@ -259,6 +269,7 @@ export default function App() {
         ...prev,
         lotesPropios: prev.lotesPropios.filter((l) => l.id !== id),
         animalesPropios: prev.animalesPropios.filter((a) => a.loteId !== id),
+        ventasPropios: prev.ventasPropios.filter((v) => v.loteId !== id),
         pesajes: prev.pesajes.filter(
           (p) => !(p.linea === 'propio' && p.loteId === id)
         ),
@@ -303,17 +314,6 @@ export default function App() {
     );
   };
 
-  const handleBulkAddAnimals = (animals: AnimalPropio[]) => {
-    if (animals.length === 0) return;
-    updateState(
-      (prev) => ({
-        ...prev,
-        animalesPropios: [...prev.animalesPropios, ...animals],
-      }),
-      `Generación de ${animals.length} fichas individuales`
-    );
-    showToast('success', `Se generaron ${animals.length} fichas individuales.`);
-  };
 
   const handleDeleteAnimal = (id: string) => {
     updateState(
@@ -366,6 +366,8 @@ export default function App() {
 
       const addedCabezas = Math.max(0, payload.cabezasVendidas);
       const addedIngreso = Math.max(0, payload.ingresoNetoVenta);
+      const pesoSalidaKg = Math.max(0, Number(payload.pesoSalidaKg) || 0);
+      const precioVentaKg = Math.max(0, Number(payload.precioVentaKg) || 0);
 
       const nextCabezasVendidas =
         payload.modoAcumulacion === 'sumar'
@@ -396,6 +398,7 @@ export default function App() {
         .filter(Boolean)
         .join(' · ');
 
+      const recordedAnimalIds: string[] = [];
       const matchedLower = new Set<string>();
       let nextAnimals = prev.animalesPropios.map((a) => {
         if (
@@ -403,6 +406,7 @@ export default function App() {
           selectedLower.has(a.id.toLowerCase())
         ) {
           matchedLower.add(a.id.toLowerCase());
+          recordedAnimalIds.push(a.id);
           if (a.estado !== 'Vendido') markedCount++;
           const prevObs = (a.observaciones ?? '').trim();
           const nextObs = prevObs
@@ -434,6 +438,7 @@ export default function App() {
               finalId = `${targetLote.id}-${rawId}`;
             }
             existingGlobalIds.add(finalId.toLowerCase());
+            recordedAnimalIds.push(finalId);
             markedCount++;
             toAdd.push({
               id: finalId,
@@ -471,6 +476,7 @@ export default function App() {
             ) {
               remainingToMark--;
               markedCount++;
+              recordedAnimalIds.push(a.id);
               const prevObs = (a.observaciones ?? '').trim();
               const nextObs = prevObs ? `${prevObs} | ${saleTag}` : saleTag;
               return {
@@ -484,12 +490,34 @@ export default function App() {
         }
       }
 
+      const ventaId = generateNextVentaPropioId(prev.ventasPropios);
+      const newVenta: VentaParcialPropio = {
+        id: ventaId,
+        fecha: payload.fechaVenta || new Date().toISOString().slice(0, 10),
+        integranteId: targetLote.integranteId,
+        loteId: targetLote.id,
+        animalIds: recordedAnimalIds,
+        areteDetalle:
+          recordedAnimalIds.length > 0
+            ? recordedAnimalIds.join(', ')
+            : cleanSelectedIds.length > 0
+            ? cleanSelectedIds.join(', ')
+            : `Por cantidad (${addedCabezas} cab.)`,
+        cabezas: addedCabezas,
+        pesoSalidaKg,
+        precioVentaKg,
+        ingresoNeto: addedIngreso,
+        comprador: payload.comprador?.trim() || undefined,
+        observaciones: payload.observaciones?.trim() || undefined,
+      };
+
       return {
         ...prev,
         lotesPropios: prev.lotesPropios.map((l) =>
           l.id === targetLote.id ? updatedLote : l
         ),
         animalesPropios: nextAnimals,
+        ventasPropios: [...prev.ventasPropios, newVenta],
       };
     },
     cleanSelectedIds.length > 0
@@ -503,6 +531,58 @@ export default function App() {
         : markedCount > 0
         ? `Venta registrada en ${updatedLotId} y ${markedCount} animal(es) marcado(s) como Vendido.`
         : `Venta registrada en ${updatedLotId}.`
+    );
+  };
+
+  const handleDeleteVentaPropio = (ventaId: string) => {
+    updateState((prev) => {
+      const targetVenta = prev.ventasPropios.find((v) => v.id === ventaId);
+      if (!targetVenta) return prev;
+
+      const remainingVentas = prev.ventasPropios.filter((v) => v.id !== ventaId);
+      const stillSoldElsewhere = new Set(
+        remainingVentas
+          .filter((v) => v.loteId === targetVenta.loteId)
+          .flatMap((v) => v.animalIds.map((id) => id.toLowerCase()))
+      );
+      const revertLower = new Set(
+        targetVenta.animalIds.map((id) => id.toLowerCase())
+      );
+
+      return {
+        ...prev,
+        ventasPropios: remainingVentas,
+        lotesPropios: prev.lotesPropios.map((l) => {
+          if (l.id !== targetVenta.loteId) return l;
+          const nextCab = Math.max(0, l.cabezasVendidas - targetVenta.cabezas);
+          const nextIng = Math.max(
+            0,
+            l.ingresoNetoVenta - targetVenta.ingresoNeto
+          );
+          return {
+            ...l,
+            cabezasVendidas: nextCab,
+            ingresoNetoVenta: nextIng,
+            fechaVenta: nextCab === 0 && nextIng === 0 ? undefined : l.fechaVenta,
+            comprador: nextCab === 0 && nextIng === 0 ? undefined : l.comprador,
+          };
+        }),
+        animalesPropios: prev.animalesPropios.map((a) => {
+          if (
+            a.loteId === targetVenta.loteId &&
+            revertLower.has(a.id.toLowerCase()) &&
+            !stillSoldElsewhere.has(a.id.toLowerCase()) &&
+            a.estado === 'Vendido'
+          ) {
+            return { ...a, estado: 'En Hotel' as EstadoAnimal };
+          }
+          return a;
+        }),
+      };
+    }, `Eliminación venta ${ventaId}`);
+    showToast(
+      'success',
+      `Venta ${ventaId} eliminada y lote/inventario actualizados.`
     );
   };
 
@@ -646,20 +726,48 @@ export default function App() {
   };
 
   // Exportación, Importación y Respaldos
-  const handleExportXlsx = () => {
+  const handleExportXlsx = async () => {
     try {
-      const fileName = exportToXlsx(data);
-      void syncToDisk(data, `Exportación Excel (${fileName})`, true);
-      showToast('success', `Archivo Excel descargado: ${fileName}`);
+      const result = await exportToXlsx(data);
+      if (result.cancelled || !result.saved) return;
+      void syncToDisk(data, `Exportación Excel (${result.fileName})`, true);
+      showToast(
+        'success',
+        result.usedPicker
+          ? `Archivo Excel guardado en la carpeta elegida: ${result.fileName}`
+          : `Archivo Excel descargado: ${result.fileName}`
+      );
     } catch {
       showToast('error', 'No se pudo generar el archivo Excel (.xlsx).');
     }
   };
 
-  const handleExportCsv = (section: CsvSection) => {
+  const handleExportSectionXlsx = async (section: CsvSection) => {
     try {
-      const fileName = exportSectionToCsv(section, data);
-      showToast('success', `Archivo CSV descargado: ${fileName}`);
+      const result = await exportSectionToXlsx(section, data);
+      if (result.cancelled || !result.saved) return;
+      void syncToDisk(data, `Exportación Excel (${result.fileName})`, true);
+      showToast(
+        'success',
+        result.usedPicker
+          ? `Tabla Excel guardada en la carpeta elegida: ${result.fileName}`
+          : `Tabla Excel descargada: ${result.fileName}`
+      );
+    } catch {
+      showToast('error', 'No se pudo generar la tabla en Excel (.xlsx).');
+    }
+  };
+
+  const handleExportCsv = async (section: CsvSection) => {
+    try {
+      const result = await exportSectionToCsv(section, data);
+      if (result.cancelled || !result.saved) return;
+      showToast(
+        'success',
+        result.usedPicker
+          ? `Archivo CSV guardado en la carpeta elegida: ${result.fileName}`
+          : `Archivo CSV descargado: ${result.fileName}`
+      );
     } catch {
       showToast('error', 'No se pudo exportar el archivo CSV.');
     }
@@ -796,6 +904,15 @@ export default function App() {
         onSelectTab={setActiveTab}
         lastSavedAt={data.lastSavedAt}
         diskConnected={diskConnected}
+        exportCounts={{
+          propiosLotes: data.lotesPropios.length,
+          animales: data.animalesPropios.length,
+          ventas: data.ventasPropios.length,
+          aumentoLotes: data.lotesAumento.length,
+          pesajes: data.pesajes.length,
+          sanidad: data.sanidadGastos.length,
+          integrantes: data.integrantes.length,
+        }}
         onQuickBackupNow={handleQuickBackupNow}
         onOpenBackupModal={async () => {
           setBackupModalOpen(true);
@@ -807,15 +924,22 @@ export default function App() {
           }
         }}
         onExportXlsx={handleExportXlsx}
+        onExportSectionXlsx={handleExportSectionXlsx}
+        onExportCsv={handleExportCsv}
         onSelectImportFile={handleSelectImportFile}
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+      <main
+        className={`flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 ${
+          receiptData ? 'print:hidden' : ''
+        }`}
+      >
         {activeTab === 'propio' && (
           <GanadoPropioView
             integrantes={data.integrantes}
             lotesPropios={data.lotesPropios}
             animalesPropios={data.animalesPropios}
+            ventasPropios={data.ventasPropios}
             pesajes={data.pesajes}
             sanidadGastos={data.sanidadGastos}
             onSaveIntegrante={handleSaveIntegrante}
@@ -823,16 +947,18 @@ export default function App() {
             onSaveLote={handleSaveLotePropio}
             onDeleteLote={handleDeleteLotePropio}
             onSaveAnimal={handleSaveAnimal}
-            onBulkAddAnimals={handleBulkAddAnimals}
             onDeleteAnimal={handleDeleteAnimal}
             onUpdateAnimalEstado={handleUpdateAnimalEstado}
             onUpdateAnimalSexo={handleUpdateAnimalSexo}
             onRegisterVenta={handleRegisterVentaPropio}
+            onDeleteVenta={handleDeleteVentaPropio}
             onSavePesaje={handleSavePesaje}
             onDeletePesaje={handleDeletePesaje}
             onSaveSanidad={handleSaveSanidad}
             onDeleteSanidad={handleDeleteSanidad}
             onExportCsv={handleExportCsv}
+            onExportXlsx={handleExportXlsx}
+            onOpenReceipt={setReceiptData}
           />
         )}
 
@@ -851,6 +977,7 @@ export default function App() {
             onSaveSanidad={handleSaveSanidad}
             onDeleteSanidad={handleDeleteSanidad}
             onExportCsv={handleExportCsv}
+            onOpenReceipt={setReceiptData}
           />
         )}
 
@@ -867,21 +994,6 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'gastos' && (
-          <GastosSanidadView
-            integrantes={data.integrantes}
-            lotesPropios={data.lotesPropios}
-            animalesPropios={data.animalesPropios}
-            sociosAumento={data.sociosAumento}
-            lotesAumento={data.lotesAumento}
-            sanidadGastos={data.sanidadGastos}
-            onSaveSanidad={handleSaveSanidad}
-            onDeleteSanidad={handleDeleteSanidad}
-            onExportCsv={handleExportCsv}
-            onExportXlsx={handleExportXlsx}
-          />
-        )}
-
         {activeTab === 'instrucciones' && (
           <InstruccionesView
             onExportXlsx={handleExportXlsx}
@@ -890,41 +1002,48 @@ export default function App() {
         )}
       </main>
 
-      <BackupModal
-        isOpen={backupModalOpen}
-        onClose={() => setBackupModalOpen(false)}
-        state={data}
-        diskConnected={diskConnected}
-        diskPaths={diskPaths}
-        diskBackups={diskBackups}
-        snapshots={snapshots}
-        onCreateManualBackup={handleCreateManualBackup}
-        onRestoreDiskBackup={handleRestoreDiskBackup}
-        onDeleteDiskBackup={handleDeleteDiskBackup}
-        onDownloadDiskBackup={downloadDiskBackupFile}
-        onOpenBackupsFolder={openDiskBackupsFolder}
-        onRestoreSnapshot={handleRestoreSnapshot}
-        onDeleteSnapshot={handleDeleteSnapshot}
-        onDownloadJson={() => {
-          downloadJsonBackup(data);
-          void syncToDisk(data, 'Descarga de copia local JSON', true);
-          showToast('success', 'Copia local JSON descargada y respaldada.');
-        }}
-        onDownloadXlsx={handleExportXlsx}
-        onRestoreInitialSeed={handleRestoreInitialSeed}
-      />
+      <div className={receiptData ? 'print:hidden' : ''}>
+        <BackupModal
+          isOpen={backupModalOpen}
+          onClose={() => setBackupModalOpen(false)}
+          state={data}
+          diskConnected={diskConnected}
+          diskPaths={diskPaths}
+          diskBackups={diskBackups}
+          snapshots={snapshots}
+          onCreateManualBackup={handleCreateManualBackup}
+          onRestoreDiskBackup={handleRestoreDiskBackup}
+          onDeleteDiskBackup={handleDeleteDiskBackup}
+          onDownloadDiskBackup={downloadDiskBackupFile}
+          onOpenBackupsFolder={openDiskBackupsFolder}
+          onRestoreSnapshot={handleRestoreSnapshot}
+          onDeleteSnapshot={handleDeleteSnapshot}
+          onDownloadJson={() => {
+            downloadJsonBackup(data);
+            void syncToDisk(data, 'Descarga de copia local JSON', true);
+            showToast('success', 'Copia local JSON descargada y respaldada.');
+          }}
+          onDownloadXlsx={handleExportXlsx}
+          onRestoreInitialSeed={handleRestoreInitialSeed}
+        />
 
-      <ImportModal
-        preview={importPreview}
-        onClose={() => setImportPreview(null)}
-        onConfirmImport={handleConfirmImport}
+        <ImportModal
+          preview={importPreview}
+          onClose={() => setImportPreview(null)}
+          onConfirmImport={handleConfirmImport}
+        />
+      </div>
+
+      <VentaReceiptModal
+        receipt={receiptData}
+        onClose={() => setReceiptData(null)}
       />
 
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-lg shadow-lg border text-xs font-medium max-w-md ${
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-lg shadow-lg border text-xs font-medium max-w-md print:hidden ${
             toast.type === 'success'
               ? 'bg-[#1B4332] text-white border-[#40916C]'
               : 'bg-red-800 text-white border-red-600'

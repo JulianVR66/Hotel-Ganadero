@@ -12,6 +12,7 @@ import {
   Layers,
   Stethoscope,
   Search,
+  Printer,
 } from 'lucide-react';
 import {
   CATEGORIAS_GANADO,
@@ -21,16 +22,21 @@ import {
   SocioAumento,
 } from '../types/cattle';
 import {
+  calcGdpInfo,
   calcMetricasAumento,
   formatCurrency,
   formatKg,
   generateNextLoteAumentoId,
   generateNextSocioId,
+  getRefuerzoAlertInfo,
+  getTodayIsoDate,
 } from '../utils/format';
 import { CsvSection } from '../utils/excel';
 import { CategorySelect } from './CategorySelect';
 import { LotOption, PesajesSection } from './PesajesSection';
 import { SanidadSection } from './SanidadSection';
+import { SanidadAlertsBanner } from './SanidadAlertsBanner';
+import { ReceiptModalData } from './VentaReceiptModal';
 
 interface GanadoAumentoViewProps {
   socios: SocioAumento[];
@@ -46,6 +52,7 @@ interface GanadoAumentoViewProps {
   onSaveSanidad: (record: SanidadGastoRecord, isNew: boolean) => void;
   onDeleteSanidad: (id: string) => void;
   onExportCsv: (section: CsvSection) => void;
+  onOpenReceipt: (receipt: ReceiptModalData) => void;
 }
 
 type AumentoSubTab = 'lotes' | 'pesajes' | 'sanidad';
@@ -64,6 +71,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
   onSaveSanidad,
   onDeleteSanidad,
   onExportCsv,
+  onOpenReceipt,
 }) => {
   const [selectedSocioId, setSelectedSocioId] = useState<string>('ALL');
   const [subTab, setSubTab] = useState<AumentoSubTab>('lotes');
@@ -189,6 +197,36 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
         .reduce((acc, r) => acc + (r.costoTotal || 0), 0),
     [sanidadGastos]
   );
+
+  const lotNameMap = useMemo(
+    () => new Map(lotOptions.map((l) => [l.id, l.ownerName])),
+    [lotOptions]
+  );
+
+  const pendingSanidadAlertsCount = useMemo(() => {
+    const today = getTodayIsoDate();
+    return sanidadGastos.filter(
+      (r) =>
+        r.linea === 'aumento' &&
+        Boolean(getRefuerzoAlertInfo(r.proximaAplicacion, today)?.isPendingAlert)
+    ).length;
+  }, [sanidadGastos]);
+
+  const latestPesajeByLot = useMemo(() => {
+    const map = new Map<string, PesajeRecord>();
+    for (const p of pesajes) {
+      if (p.linea !== 'aumento') continue;
+      const prev = map.get(p.loteId);
+      if (
+        !prev ||
+        p.fecha.localeCompare(prev.fecha) > 0 ||
+        (p.fecha === prev.fecha && p.id.localeCompare(prev.id) > 0)
+      ) {
+        map.set(p.loteId, p);
+      }
+    }
+    return map;
+  }, [pesajes]);
 
   const totales = useMemo(() => {
     return filteredLotes.reduce(
@@ -455,6 +493,15 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
         </div>
       </div>
 
+      {/* Alertas visuales de refuerzos sanitarios pendientes */}
+      <SanidadAlertsBanner
+        compact
+        linea="aumento"
+        sanidadGastos={sanidadGastos}
+        lotNameMap={lotNameMap}
+        onGoToSanidad={() => setSubTab('sanidad')}
+      />
+
       {/* Sub-pestañas y Filtros Rápidos */}
       <div className="bg-white border border-[#D4DFD7] rounded-lg overflow-hidden">
         <div className="flex flex-col gap-3 px-4 py-3 border-b border-[#E4EBE6] bg-[#FAFBF9]">
@@ -495,6 +542,11 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
               >
                 <Stethoscope className="w-3.5 h-3.5" />
                 <span>Sanidad y Gastos ({lineSanidadCount})</span>
+                {pendingSanidadAlertsCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-900">
+                    {pendingSanidadAlertsCount}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -725,8 +777,58 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                             {lote.porcentajeSocio}%
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium">
-                            {formatKg(m.kilosGanados)}
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums font-medium whitespace-nowrap">
+                            {(() => {
+                              const latestPesaje = latestPesajeByLot.get(lote.id);
+                              if (m.tieneVenta && lote.pesoInicialKg > 0) {
+                                const endFecha =
+                                  lote.fechaLiquidacion ||
+                                  latestPesaje?.fecha ||
+                                  getTodayIsoDate();
+                                const gdp = calcGdpInfo(
+                                  lote.pesoInicialKg,
+                                  lote.pesoVentaKg,
+                                  lote.fechaIngreso,
+                                  endFecha,
+                                  lote.cabezas
+                                );
+                                return (
+                                  <div>
+                                    <div>{formatKg(m.kilosGanados)}</div>
+                                    {gdp.gdpKgDia !== null && (
+                                      <div className="text-[11px] font-normal text-[#52665A]">
+                                        {gdp.gdpKgDia.toFixed(2)} kg/d
+                                        {gdp.rendimientoPct !== null
+                                          ? ` · +${gdp.rendimientoPct.toFixed(1)}%`
+                                          : ''}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+                              if (latestPesaje) {
+                                const gdp = calcGdpInfo(
+                                  lote.pesoInicialKg,
+                                  latestPesaje.pesoTotalKg,
+                                  lote.fechaIngreso,
+                                  latestPesaje.fecha,
+                                  latestPesaje.cabezasPesadas
+                                );
+                                return (
+                                  <div>
+                                    <div className="text-[#52665A]">
+                                      {formatKg(gdp.kilosGanados)} (pes.)
+                                    </div>
+                                    {gdp.gdpKgDia !== null && (
+                                      <div className="text-[11px] font-normal text-[#52665A]">
+                                        {gdp.gdpKgDia.toFixed(2)} kg/d
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+                              return formatKg(m.kilosGanados);
+                            })()}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1B4332]">
                             {formatKg(m.kilosSocio)}
@@ -763,13 +865,53 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() =>
+                                  onOpenReceipt({
+                                    kind: 'liquidacion_aumento',
+                                    folio: `LIQ-${lote.id}`,
+                                    fechaLiquidacion:
+                                      lote.fechaLiquidacion || getTodayIsoDate(),
+                                    socioId: lote.socioId,
+                                    socioNombre: socio?.nombre ?? lote.socioId,
+                                    socioContacto: socio?.contacto,
+                                    loteId: lote.id,
+                                    categoria:
+                                      lote.categoria || 'Novillos Levante',
+                                    descripcionLote: lote.descripcionLote,
+                                    fechaIngreso: lote.fechaIngreso,
+                                    cabezas: lote.cabezas,
+                                    pesoInicialKg: lote.pesoInicialKg,
+                                    pesoVentaKg: lote.pesoVentaKg,
+                                    precioVentaKg: lote.precioVentaKg,
+                                    porcentajeSocio: lote.porcentajeSocio,
+                                    kilosGanados: m.kilosGanados,
+                                    kilosSocio: m.kilosSocio,
+                                    kilosFinca: m.kilosFinca,
+                                    valorBrutoSocio: m.valorBrutoSocio,
+                                    deducciones: m.deducciones,
+                                    netoPagarSocio: m.netoPagarSocio,
+                                    pagosRealizados: m.pagosRealizados,
+                                    saldoPendiente: m.saldoPendiente,
+                                    gastosLote:
+                                      sanidadPorLoteMap.get(lote.id) ?? 0,
+                                    observaciones: lote.observaciones,
+                                  })
+                                }
+                                title="Imprimir comprobante de liquidación 50% (PDF)"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded bg-[#EDF7EF] hover:bg-[#D8F3DC] text-[#1B4332] border border-[#B7E4C7] cursor-pointer"
+                              >
+                                <Printer className="w-3 h-3" />
+                                <span>PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
                                   setPagoModal({
                                     lote,
                                     abonoNuevo: Math.max(0, m.saldoPendiente),
                                     pagosTotales: lote.pagosRealizados,
                                     fechaLiquidacion:
                                       lote.fechaLiquidacion ||
-                                      new Date().toISOString().slice(0, 10),
+                                      getTodayIsoDate(),
                                     observaciones: lote.observaciones || '',
                                   })
                                 }
