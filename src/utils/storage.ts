@@ -5,7 +5,7 @@ import {
   LocalBackupSnapshot,
   LocalStoragePaths,
 } from '../types/cattle';
-import { getFletePorCabeza } from './format';
+import { calcFleteTotal, getFletePorCabeza } from './format';
 
 const STORAGE_DATA_KEY = 'hotel_ganadero_pro_data_v1';
 const STORAGE_SNAPSHOTS_KEY = 'hotel_ganadero_pro_snapshots_v1';
@@ -31,11 +31,22 @@ function normalizeClientState(parsed: Partial<AppDataState>): AppDataState {
       }))
     : [];
   const lotesAumento = Array.isArray(parsed.lotesAumento)
-    ? parsed.lotesAumento.map((l) => ({
-        ...l,
-        categoria: l.categoria || 'Novillos Levante',
-        raza: l.raza || 'Cebú Comercial',
-      }))
+    ? parsed.lotesAumento.map((l) => {
+        const fletePorCab = getFletePorCabeza(l);
+        const fleteTotal =
+          typeof l.fleteComision === 'number' &&
+          Number.isFinite(l.fleteComision) &&
+          l.fleteComision >= 0
+            ? l.fleteComision
+            : calcFleteTotal(l.cabezas, fletePorCab);
+        return {
+          ...l,
+          categoria: l.categoria || 'Novillos Levante',
+          raza: l.raza || 'Cebú Comercial',
+          fletePorCabeza: fletePorCab,
+          fleteComision: fleteTotal,
+        };
+      })
     : [];
 
   return {

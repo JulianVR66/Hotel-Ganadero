@@ -31,12 +31,14 @@ import {
   VentaParcialAumento,
 } from '../types/cattle';
 import {
+  calcFleteTotal,
   calcGdpInfo,
   calcMetricasAumento,
   formatCurrency,
   formatKg,
   generateNextLoteAumentoId,
   generateNextSocioId,
+  getFletePorCabeza,
   getRefuerzoAlertInfo,
   getTodayIsoDate,
 } from '../utils/format';
@@ -727,8 +729,15 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
     return filteredLotes.reduce(
       (acc, lote) => {
         const m = calcMetricasAumento(lote);
+        const fletePorCab = getFletePorCabeza(lote);
+        const fleteTotal =
+          typeof lote.fleteComision === 'number' &&
+          Number.isFinite(lote.fleteComision)
+            ? lote.fleteComision
+            : calcFleteTotal(lote.cabezas, fletePorCab);
         return {
           cabezas: acc.cabezas + lote.cabezas,
+          fleteTotal: acc.fleteTotal + fleteTotal,
           kilosGanados: acc.kilosGanados + m.kilosGanados,
           kilosSocio: acc.kilosSocio + m.kilosSocio,
           kilosFinca: acc.kilosFinca + m.kilosFinca,
@@ -741,6 +750,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
       },
       {
         cabezas: 0,
+        fleteTotal: 0,
         kilosGanados: 0,
         kilosSocio: 0,
         kilosFinca: 0,
@@ -798,6 +808,8 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
         descripcionLote: 'Lote al Aumento 50%',
         cabezas: 10,
         pesoInicialKg: 2000,
+        fletePorCabeza: 0,
+        fleteComision: 0,
         pesoVentaKg: 0,
         precioVentaKg: 0,
         porcentajeSocio: socio?.porcentajeDefault ?? 50,
@@ -1045,6 +1057,9 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
           </p>
           <p className="text-xs text-[#52665A] mt-1 tabular-nums">
             Deducciones: {formatCurrency(totales.deducciones)}
+            {totales.fleteTotal > 0
+              ? ` · Flete: ${formatCurrency(totales.fleteTotal)}`
+              : ''}
             {totalGastosAumento > 0
               ? ` · Gastos/Sanidad: ${formatCurrency(totalGastosAumento)}`
               : ''}
@@ -1370,6 +1385,9 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                         P. Inicial
                       </th>
                       <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                        Flete (Total / Cab.)
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                         P. Venta
                       </th>
                       <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
@@ -1423,6 +1441,12 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                         animalCount > 0 &&
                         Math.abs(lotAnimStats.totalKg - lote.pesoInicialKg) <
                           0.05;
+                      const fletePorCab = getFletePorCabeza(lote);
+                      const fleteTotal =
+                        typeof lote.fleteComision === 'number' &&
+                        Number.isFinite(lote.fleteComision)
+                          ? lote.fleteComision
+                          : calcFleteTotal(lote.cabezas, fletePorCab);
                       const rowDrag = lotesDrag.getItemDragProps(lote.id);
 
                       return (
@@ -1497,6 +1521,12 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                                 )}
                               </div>
                             )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div>{formatCurrency(fleteTotal)}</div>
+                            <div className="text-[11px] font-sans font-normal text-[#52665A]">
+                              {formatCurrency(fletePorCab)} / cab.
+                            </div>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                             {m.tieneVenta
@@ -1607,7 +1637,13 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const editFletePorCab =
+                                    getFletePorCabeza(lote);
+                                  const editFleteTotal = calcFleteTotal(
+                                    lote.cabezas,
+                                    editFletePorCab
+                                  );
                                   setLoteModal({
                                     isNew: false,
                                     form: {
@@ -1615,9 +1651,11 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                                       categoria:
                                         lote.categoria || 'Novillos Levante',
                                       raza: lote.raza || 'Cebú Comercial',
+                                      fletePorCabeza: editFletePorCab,
+                                      fleteComision: editFleteTotal,
                                     },
-                                  })
-                                }
+                                  });
+                                }}
                                 title="Editar lote"
                                 className="p-1.5 rounded text-[#3C5145] hover:bg-[#EDF7EF] hover:text-[#1B4332] cursor-pointer"
                                 aria-label={`Editar ${lote.id}`}
@@ -4013,12 +4051,19 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                 const hasLotSales = ventasAumento.some(
                   (v) => v.loteId === loteModal.form.id
                 );
+                const fletePorCab = getFletePorCabeza(loteModal.form);
+                const fleteTotal = calcFleteTotal(
+                  loteModal.form.cabezas,
+                  fletePorCab
+                );
                 onSaveLoteAumento(
                   {
                     ...loteModal.form,
                     categoria:
                       loteModal.form.categoria.trim() || 'Novillos Levante',
                     raza: (loteModal.form.raza ?? '').trim() || 'Cebú Comercial',
+                    fletePorCabeza: fletePorCab,
+                    fleteComision: fleteTotal,
                     valorBrutoSocioAcum:
                       !hasLotSales || directSaleChange
                         ? undefined
@@ -4150,15 +4195,23 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                     min={1}
                     required
                     value={loteModal.form.cabezas}
-                    onChange={(e) =>
-                      setLoteModal({
-                        ...loteModal,
-                        form: {
-                          ...loteModal.form,
-                          cabezas: Math.max(1, Number(e.target.value) || 0),
-                        },
-                      })
-                    }
+                    onChange={(e) => {
+                      const cabezas = Math.max(1, Number(e.target.value) || 0);
+                      setLoteModal((prev) => {
+                        if (!prev) return null;
+                        const fletePorCab = getFletePorCabeza(prev.form);
+                        const fleteTotal = calcFleteTotal(cabezas, fletePorCab);
+                        return {
+                          ...prev,
+                          form: {
+                            ...prev.form,
+                            cabezas,
+                            fletePorCabeza: fletePorCab,
+                            fleteComision: fleteTotal,
+                          },
+                        };
+                      });
+                    }}
                     className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
                   />
                 </div>
@@ -4213,6 +4266,52 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                     }
                     className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                    Flete por Cabeza ($ / cab.)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={getFletePorCabeza(loteModal.form)}
+                    onChange={(e) => {
+                      const fletePorCab = Math.max(
+                        0,
+                        Number(e.target.value) || 0
+                      );
+                      setLoteModal((prev) => {
+                        if (!prev) return null;
+                        const fleteTotal = calcFleteTotal(
+                          prev.form.cabezas,
+                          fletePorCab
+                        );
+                        return {
+                          ...prev,
+                          form: {
+                            ...prev.form,
+                            fletePorCabeza: fletePorCab,
+                            fleteComision: fleteTotal,
+                          },
+                        };
+                      });
+                    }}
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#CBD7CE] rounded-md"
+                  />
+                  <p className="text-[11px] text-[#3C5145] mt-1 tabular-nums">
+                    Flete total ({loteModal.form.cabezas} cab. ×{' '}
+                    {formatCurrency(getFletePorCabeza(loteModal.form))}):{' '}
+                    <strong className="font-mono text-[#1B4332]">
+                      {formatCurrency(
+                        loteModal.form.fleteComision ??
+                          calcFleteTotal(
+                            loteModal.form.cabezas,
+                            getFletePorCabeza(loteModal.form)
+                          )
+                      )}
+                    </strong>
+                  </p>
                 </div>
 
                 <div>
@@ -4394,6 +4493,29 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                   <strong className="font-mono">
                     {formatCurrency(lotePreviewMetrics.saldoPendiente)}
                   </strong>
+                </div>
+                <div className="col-span-2 sm:col-span-3 pt-1.5 mt-0.5 border-t border-[#CBE7D5] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#3C5145]">
+                  <span>
+                    Flete ({loteModal.form.cabezas} cab. ×{' '}
+                    {formatCurrency(getFletePorCabeza(loteModal.form))}):{' '}
+                    <strong className="font-mono text-[#1B4332]">
+                      {formatCurrency(
+                        loteModal.form.fleteComision ??
+                          calcFleteTotal(
+                            loteModal.form.cabezas,
+                            getFletePorCabeza(loteModal.form)
+                          )
+                      )}
+                    </strong>
+                  </span>
+                  {loteModalSanidadTotal > 0 && (
+                    <span>
+                      Gastos/sanidad vinculados:{' '}
+                      <strong className="font-mono text-[#1B4332]">
+                        {formatCurrency(loteModalSanidadTotal)}
+                      </strong>
+                    </span>
+                  )}
                 </div>
               </div>
 

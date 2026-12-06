@@ -268,7 +268,9 @@ export function calcFleteTotal(
 }
 
 export function getFletePorCabeza(
-  lote: Pick<LotePropio, 'cabezas' | 'fleteComision' | 'fletePorCabeza'>
+  lote: Pick<LotePropio, 'cabezas' | 'fletePorCabeza'> & {
+    fleteComision?: number;
+  }
 ): number {
   if (
     typeof lote.fletePorCabeza === 'number' &&

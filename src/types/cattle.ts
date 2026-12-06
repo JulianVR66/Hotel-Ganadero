@@ -230,6 +230,8 @@ export interface LoteAumento {
   descripcionLote: string;
   cabezas: number;
   pesoInicialKg: number;
+  fletePorCabeza?: number;
+  fleteComision?: number;
   cabezasVendidas?: number;
   pesoBaseVendidoKg?: number;
   pesoVentaKg: number;
