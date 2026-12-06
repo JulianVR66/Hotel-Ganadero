@@ -78,6 +78,14 @@ function normalizeClientState(parsed: Partial<AppDataState>): AppDataState {
           };
         })
       : [],
+    tabOrders:
+      parsed.tabOrders && typeof parsed.tabOrders === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.tabOrders).filter(
+              ([k, v]) => typeof k === 'string' && Array.isArray(v)
+            )
+          )
+        : {},
   };
 }
 

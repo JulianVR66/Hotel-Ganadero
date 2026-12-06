@@ -7,6 +7,7 @@ import {
   Stethoscope,
   X,
   AlertCircle,
+  GripVertical,
 } from 'lucide-react';
 import {
   AnimalIndividualBase,
@@ -25,6 +26,8 @@ import {
 import { LotOption } from './PesajesSection';
 import { RubroGastoSelect } from './RubroGastoSelect';
 import { SanidadAlertsBanner } from './SanidadAlertsBanner';
+import { applyTabOrder } from '../utils/reorder';
+import { useScopedDragReorder } from '../hooks/useScopedDragReorder';
 
 interface SanidadSectionProps {
   linea: LineaNegocio;
@@ -35,6 +38,8 @@ interface SanidadSectionProps {
   filterLoteId: string;
   filterCategoria: string;
   searchQuery: string;
+  customOrder?: string[];
+  onReorder?: (orderedIds: string[]) => void;
   onSaveSanidad: (record: SanidadGastoRecord, isNew: boolean) => void;
   onDeleteSanidad: (id: string) => void;
   onExportCsv: () => void;
@@ -49,6 +54,8 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
   filterLoteId,
   filterCategoria,
   searchQuery,
+  customOrder,
+  onReorder,
   onSaveSanidad,
   onDeleteSanidad,
   onExportCsv,
@@ -76,43 +83,46 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
     return Array.from(set);
   }, [allSanidadGastos, linea]);
 
-  const filteredRecords = useMemo(() => {
-    return allSanidadGastos
-      .filter((r) => {
-        if (r.linea !== linea) return false;
-        const lot = lotMap.get(r.loteId);
-        const ownerId = r.ownerId ?? lot?.ownerId;
-        if (filterOwnerId !== 'ALL' && ownerId !== filterOwnerId) {
-          return false;
-        }
-        if (filterLoteId !== 'ALL' && r.loteId !== filterLoteId) {
-          return false;
-        }
-        if (filterCategoria !== 'ALL' && lot?.categoria !== filterCategoria) {
-          return false;
-        }
-        if (filterTipo !== 'ALL' && r.tipo !== filterTipo) {
-          return false;
-        }
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
-          return (
-            r.id.toLowerCase().includes(q) ||
-            r.loteId.toLowerCase().includes(q) ||
-            (r.animalId ?? '').toLowerCase().includes(q) ||
-            r.tipo.toLowerCase().includes(q) ||
-            r.productoDetalle.toLowerCase().includes(q) ||
-            (r.medioPago ?? '').toLowerCase().includes(q) ||
-            (r.observaciones ?? '').toLowerCase().includes(q)
-          );
-        }
-        return true;
-      })
+  const orderedRecords = useMemo(() => {
+    const sorted = allSanidadGastos
+      .filter((r) => r.linea === linea)
       .slice()
       .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id.localeCompare(a.id));
+    return applyTabOrder(sorted, (r) => r.id, customOrder, 'start');
+  }, [allSanidadGastos, linea, customOrder]);
+
+  const filteredRecords = useMemo(() => {
+    return orderedRecords.filter((r) => {
+      const lot = lotMap.get(r.loteId);
+      const ownerId = r.ownerId ?? lot?.ownerId;
+      if (filterOwnerId !== 'ALL' && ownerId !== filterOwnerId) {
+        return false;
+      }
+      if (filterLoteId !== 'ALL' && r.loteId !== filterLoteId) {
+        return false;
+      }
+      if (filterCategoria !== 'ALL' && lot?.categoria !== filterCategoria) {
+        return false;
+      }
+      if (filterTipo !== 'ALL' && r.tipo !== filterTipo) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          r.id.toLowerCase().includes(q) ||
+          r.loteId.toLowerCase().includes(q) ||
+          (r.animalId ?? '').toLowerCase().includes(q) ||
+          r.tipo.toLowerCase().includes(q) ||
+          r.productoDetalle.toLowerCase().includes(q) ||
+          (r.medioPago ?? '').toLowerCase().includes(q) ||
+          (r.observaciones ?? '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
   }, [
-    allSanidadGastos,
-    linea,
+    orderedRecords,
     lotMap,
     filterOwnerId,
     filterLoteId,
@@ -120,6 +130,13 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
     filterTipo,
     searchQuery,
   ]);
+
+  const sanidadDrag = useScopedDragReorder({
+    groupKey: linea === 'propio' ? 'propio:sanidad' : 'aumento:sanidad',
+    allDisplayIds: orderedRecords.map((r) => r.id),
+    visibleIds: filteredRecords.map((r) => r.id),
+    onReorder: (_groupKey, ids) => onReorder?.(ids),
+  });
 
   const totalCosto = useMemo(
     () => filteredRecords.reduce((acc, r) => acc + (r.costoTotal || 0), 0),
@@ -300,10 +317,30 @@ export const SanidadSection: React.FC<SanidadSectionProps> = ({
             <tbody className="divide-y divide-[#E8EFEA]">
               {filteredRecords.map((rec) => {
                 const lot = lotMap.get(rec.loteId);
+                const rowDrag = sanidadDrag.getItemDragProps(rec.id);
                 return (
-                  <tr key={rec.id} className="hover:bg-[#F7FAF8]">
+                  <tr
+                    key={rec.id}
+                    draggable={rowDrag.draggable}
+                    onDragStart={rowDrag.onDragStart}
+                    onDragOver={rowDrag.onDragOver}
+                    onDragLeave={rowDrag.onDragLeave}
+                    onDrop={rowDrag.onDrop}
+                    onDragEnd={rowDrag.onDragEnd}
+                    className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
+                  >
                     <td className="py-2.5 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                      {rec.id}
+                      <div className="flex items-center gap-1.5">
+                        {sanidadDrag.canDrag && (
+                          <span
+                            title="Arrastra para mover arriba o abajo"
+                            className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        <span>{rec.id}</span>
+                      </div>
                     </td>
                     <td className="py-2.5 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
                       {rec.fecha}

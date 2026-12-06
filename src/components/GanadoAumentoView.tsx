@@ -16,6 +16,7 @@ import {
   Tag,
   CheckCircle2,
   FileSpreadsheet,
+  GripVertical,
 } from 'lucide-react';
 import {
   AnimalAumento,
@@ -46,6 +47,8 @@ import { LotOption, PesajesSection } from './PesajesSection';
 import { SanidadSection } from './SanidadSection';
 import { SanidadAlertsBanner } from './SanidadAlertsBanner';
 import { ReceiptModalData } from './VentaReceiptModal';
+import { applyTabOrder } from '../utils/reorder';
+import { useScopedDragReorder } from '../hooks/useScopedDragReorder';
 
 interface GanadoAumentoViewProps {
   socios: SocioAumento[];
@@ -75,6 +78,8 @@ interface GanadoAumentoViewProps {
   onExportCsv: (section: CsvSection) => void;
   onExportXlsx: () => void;
   onOpenReceipt: (receipt: ReceiptModalData) => void;
+  tabOrders?: Record<string, string[]>;
+  onReorderTab: (orderKey: string, orderedIds: string[]) => void;
 }
 
 type AumentoSubTab = 'lotes' | 'animales' | 'pesajes' | 'sanidad' | 'ventas';
@@ -167,6 +172,8 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
   onExportCsv,
   onExportXlsx,
   onOpenReceipt,
+  tabOrders,
+  onReorderTab,
 }) => {
   const [selectedSocioId, setSelectedSocioId] = useState<string>('ALL');
   const [subTab, setSubTab] = useState<AumentoSubTab>('lotes');
@@ -259,47 +266,107 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
     );
   }, [lotesAumento, selectedSocioId]);
 
-  const filteredLotes = useMemo(() => {
-    return lotesAumento.filter((l) => {
-      if (selectedSocioId !== 'ALL' && l.socioId !== selectedSocioId) {
-        return false;
-      }
-      if (filterLoteId !== 'ALL' && l.id !== filterLoteId) {
-        return false;
-      }
-      if (
-        filterCategoria !== 'ALL' &&
-        (l.categoria || 'Novillos Levante') !== filterCategoria
-      ) {
-        return false;
-      }
-      if (searchQuery.trim() && (subTab === 'lotes' || subTab === 'ventas')) {
-        const q = searchQuery.toLowerCase();
-        const socioNombre =
-          socioMap.get(l.socioId)?.nombre.toLowerCase() ?? '';
-        return (
-          l.id.toLowerCase().includes(q) ||
-          l.descripcionLote.toLowerCase().includes(q) ||
-          (l.categoria || '').toLowerCase().includes(q) ||
-          (l.raza || '').toLowerCase().includes(q) ||
-          (l.comprador || '').toLowerCase().includes(q) ||
-          socioNombre.includes(q)
-        );
-      }
-      return true;
-    });
-  }, [
-    lotesAumento,
-    selectedSocioId,
-    filterLoteId,
-    filterCategoria,
-    searchQuery,
-    subTab,
-    socioMap,
-  ]);
+  const orderedSocios = useMemo(
+    () =>
+      applyTabOrder(
+        socios,
+        (s) => s.id,
+        tabOrders?.['aumento:socios'],
+        'end'
+      ),
+    [socios, tabOrders]
+  );
+
+  const orderedLotesTab = useMemo(
+    () =>
+      applyTabOrder(
+        lotesAumento,
+        (l) => l.id,
+        tabOrders?.['aumento:lotes'],
+        'end'
+      ),
+    [lotesAumento, tabOrders]
+  );
+
+  const orderedLotesVentas = useMemo(
+    () =>
+      applyTabOrder(
+        lotesAumento,
+        (l) => l.id,
+        tabOrders?.['aumento:ventas_resumen_lotes'],
+        'end'
+      ),
+    [lotesAumento, tabOrders]
+  );
+
+  const orderedAnimales = useMemo(
+    () =>
+      applyTabOrder(
+        animalesAumento,
+        (a) => a.id,
+        tabOrders?.['aumento:animales'],
+        'end'
+      ),
+    [animalesAumento, tabOrders]
+  );
+
+  const filterLotePredicate = (l: LoteAumento) => {
+    if (selectedSocioId !== 'ALL' && l.socioId !== selectedSocioId) {
+      return false;
+    }
+    if (filterLoteId !== 'ALL' && l.id !== filterLoteId) {
+      return false;
+    }
+    if (
+      filterCategoria !== 'ALL' &&
+      (l.categoria || 'Novillos Levante') !== filterCategoria
+    ) {
+      return false;
+    }
+    if (searchQuery.trim() && (subTab === 'lotes' || subTab === 'ventas')) {
+      const q = searchQuery.toLowerCase();
+      const socioNombre =
+        socioMap.get(l.socioId)?.nombre.toLowerCase() ?? '';
+      return (
+        l.id.toLowerCase().includes(q) ||
+        l.descripcionLote.toLowerCase().includes(q) ||
+        (l.categoria || '').toLowerCase().includes(q) ||
+        (l.raza || '').toLowerCase().includes(q) ||
+        (l.comprador || '').toLowerCase().includes(q) ||
+        socioNombre.includes(q)
+      );
+    }
+    return true;
+  };
+
+  const filteredLotes = useMemo(
+    () => orderedLotesTab.filter(filterLotePredicate),
+    [
+      orderedLotesTab,
+      selectedSocioId,
+      filterLoteId,
+      filterCategoria,
+      searchQuery,
+      subTab,
+      socioMap,
+    ]
+  );
+
+  const filteredLotesVentas = useMemo(
+    () => orderedLotesVentas.filter(filterLotePredicate),
+    [
+      orderedLotesVentas,
+      selectedSocioId,
+      filterLoteId,
+      filterCategoria,
+      searchQuery,
+      subTab,
+      socioMap,
+    ]
+  );
 
   const filteredAnimales = useMemo(() => {
-    return animalesAumento.filter((a) => {
+    return orderedAnimales.filter((a) => {
       if (selectedSocioId !== 'ALL' && a.socioId !== selectedSocioId) {
         return false;
       }
@@ -330,7 +397,7 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
       return true;
     });
   }, [
-    animalesAumento,
+    orderedAnimales,
     selectedSocioId,
     filterLoteId,
     filterCategoria,
@@ -414,41 +481,49 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
     );
   };
 
+  const orderedVentas = useMemo(() => {
+    const sorted = [...ventasAumento].sort((a, b) => {
+      const cmpDate = b.fecha.localeCompare(a.fecha);
+      return cmpDate !== 0 ? cmpDate : b.id.localeCompare(a.id);
+    });
+    return applyTabOrder(
+      sorted,
+      (v) => v.id,
+      tabOrders?.['aumento:ventas_historial'],
+      'start'
+    );
+  }, [ventasAumento, tabOrders]);
+
   const filteredVentas = useMemo(() => {
-    return [...ventasAumento]
-      .filter((v) => {
-        if (selectedSocioId !== 'ALL' && v.socioId !== selectedSocioId) {
+    return orderedVentas.filter((v) => {
+      if (selectedSocioId !== 'ALL' && v.socioId !== selectedSocioId) {
+        return false;
+      }
+      if (filterLoteId !== 'ALL' && v.loteId !== filterLoteId) {
+        return false;
+      }
+      if (filterCategoria !== 'ALL') {
+        const lote = loteAumentoMap.get(v.loteId);
+        if ((lote?.categoria || 'Novillos Levante') !== filterCategoria) {
           return false;
         }
-        if (filterLoteId !== 'ALL' && v.loteId !== filterLoteId) {
-          return false;
-        }
-        if (filterCategoria !== 'ALL') {
-          const lote = loteAumentoMap.get(v.loteId);
-          if ((lote?.categoria || 'Novillos Levante') !== filterCategoria) {
-            return false;
-          }
-        }
-        if (searchQuery.trim() && subTab === 'ventas') {
-          const q = searchQuery.toLowerCase();
-          const socioName =
-            socioMap.get(v.socioId)?.nombre.toLowerCase() ?? '';
-          return (
-            v.id.toLowerCase().includes(q) ||
-            v.loteId.toLowerCase().includes(q) ||
-            v.areteDetalle.toLowerCase().includes(q) ||
-            (v.comprador ?? '').toLowerCase().includes(q) ||
-            socioName.includes(q)
-          );
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const cmpDate = b.fecha.localeCompare(a.fecha);
-        return cmpDate !== 0 ? cmpDate : b.id.localeCompare(a.id);
-      });
+      }
+      if (searchQuery.trim() && subTab === 'ventas') {
+        const q = searchQuery.toLowerCase();
+        const socioName =
+          socioMap.get(v.socioId)?.nombre.toLowerCase() ?? '';
+        return (
+          v.id.toLowerCase().includes(q) ||
+          v.loteId.toLowerCase().includes(q) ||
+          v.areteDetalle.toLowerCase().includes(q) ||
+          (v.comprador ?? '').toLowerCase().includes(q) ||
+          socioName.includes(q)
+        );
+      }
+      return true;
+    });
   }, [
-    ventasAumento,
+    orderedVentas,
     selectedSocioId,
     filterLoteId,
     filterCategoria,
@@ -457,6 +532,43 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
     loteAumentoMap,
     socioMap,
   ]);
+
+  const sociosDrag = useScopedDragReorder({
+    groupKey: 'aumento:socios',
+    allDisplayIds: orderedSocios.map((s) => s.id),
+    visibleIds: orderedSocios.map((s) => s.id),
+    axis: 'horizontal',
+    allowInteractiveDrag: true,
+    onReorder: onReorderTab,
+  });
+
+  const lotesDrag = useScopedDragReorder({
+    groupKey: 'aumento:lotes',
+    allDisplayIds: orderedLotesTab.map((l) => l.id),
+    visibleIds: filteredLotes.map((l) => l.id),
+    onReorder: onReorderTab,
+  });
+
+  const animalesDrag = useScopedDragReorder({
+    groupKey: 'aumento:animales',
+    allDisplayIds: orderedAnimales.map((a) => a.id),
+    visibleIds: filteredAnimales.map((a) => a.id),
+    onReorder: onReorderTab,
+  });
+
+  const ventasDrag = useScopedDragReorder({
+    groupKey: 'aumento:ventas_historial',
+    allDisplayIds: orderedVentas.map((v) => v.id),
+    visibleIds: filteredVentas.map((v) => v.id),
+    onReorder: onReorderTab,
+  });
+
+  const ventasLotesDrag = useScopedDragReorder({
+    groupKey: 'aumento:ventas_resumen_lotes',
+    allDisplayIds: orderedLotesVentas.map((l) => l.id),
+    visibleIds: filteredLotesVentas.map((l) => l.id),
+    onReorder: onReorderTab,
+  });
 
   const lotOptions = useMemo<LotOption[]>(() => {
     return lotesAumento.map((l) => ({
@@ -822,24 +934,50 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
               Todos los socios ({socios.length})
             </button>
 
-            {socios.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  setSelectedSocioId(s.id);
-                  setFilterLoteId('ALL');
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  selectedSocioId === s.id
-                    ? 'bg-[#1B4332] text-white'
-                    : 'bg-[#F2F6F3] text-[#2D4236] hover:bg-[#D8F3DC]'
-                }`}
-              >
-                <span className="font-mono mr-1.5">{s.id}</span>
-                <span>{s.nombre}</span>
-              </button>
-            ))}
+            {orderedSocios.map((s) => {
+              const active = selectedSocioId === s.id;
+              const dragProps = sociosDrag.getItemDragProps(s.id);
+              return (
+                <div
+                  key={s.id}
+                  role="button"
+                  tabIndex={0}
+                  draggable={dragProps.draggable}
+                  onDragStart={dragProps.onDragStart}
+                  onDragOver={dragProps.onDragOver}
+                  onDragLeave={dragProps.onDragLeave}
+                  onDrop={dragProps.onDrop}
+                  onDragEnd={dragProps.onDragEnd}
+                  onClick={() => {
+                    setSelectedSocioId(s.id);
+                    setFilterLoteId('ALL');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedSocioId(s.id);
+                      setFilterLoteId('ALL');
+                    }
+                  }}
+                  title={
+                    sociosDrag.canDrag
+                      ? 'Clic para filtrar · Arrastra para mover'
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer select-none ${
+                    active
+                      ? 'bg-[#1B4332] text-white'
+                      : 'bg-[#F2F6F3] text-[#2D4236] hover:bg-[#D8F3DC]'
+                  } ${dragProps.indicatorClassName}`}
+                >
+                  {sociosDrag.canDrag && (
+                    <GripVertical className="w-3 h-3 opacity-60 cursor-grab active:cursor-grabbing shrink-0" />
+                  )}
+                  <span className="font-mono mr-1">{s.id}</span>
+                  <span>{s.nombre}</span>
+                </div>
+              );
+            })}
           </div>
 
           {selectedSocioId !== 'ALL' && socioMap.get(selectedSocioId) && (
@@ -1285,22 +1423,41 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                         animalCount > 0 &&
                         Math.abs(lotAnimStats.totalKg - lote.pesoInicialKg) <
                           0.05;
+                      const rowDrag = lotesDrag.getItemDragProps(lote.id);
 
                       return (
                         <tr
                           key={lote.id}
-                          className="hover:bg-[#F7FAF8] transition-colors"
+                          draggable={rowDrag.draggable}
+                          onDragStart={rowDrag.onDragStart}
+                          onDragOver={rowDrag.onDragOver}
+                          onDragLeave={rowDrag.onDragLeave}
+                          onDrop={rowDrag.onDrop}
+                          onDragEnd={rowDrag.onDragEnd}
+                          className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
                         >
                           <td className="py-2.5 px-3 whitespace-nowrap">
-                            <div className="font-mono font-semibold text-[#1B4332]">
-                              {lote.id} · {lote.socioId}
-                            </div>
-                            <div className="text-[11px] text-[#3C5145]">
-                              {socio?.nombre ?? lote.socioId} —{' '}
-                              {lote.descripcionLote}
-                            </div>
-                            <div className="text-[11px] text-[#52665A]">
-                              {animalCount}/{lote.cabezas} fichas
+                            <div className="flex items-center gap-1.5">
+                              {lotesDrag.canDrag && (
+                                <span
+                                  title="Arrastra para mover arriba o abajo"
+                                  className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                              <div>
+                                <div className="font-mono font-semibold text-[#1B4332]">
+                                  {lote.id} · {lote.socioId}
+                                </div>
+                                <div className="text-[11px] text-[#3C5145]">
+                                  {socio?.nombre ?? lote.socioId} —{' '}
+                                  {lote.descripcionLote}
+                                </div>
+                                <div className="text-[11px] text-[#52665A]">
+                                  {animalCount}/{lote.cabezas} fichas
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-[#3C5145] whitespace-nowrap">
@@ -1692,13 +1849,30 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                     {filteredAnimales.map((animal) => {
                       const socio = socioMap.get(animal.socioId);
                       const perf = animalPerfMap.get(animal.id);
+                      const rowDrag = animalesDrag.getItemDragProps(animal.id);
                       return (
                         <tr
                           key={animal.id}
-                          className="hover:bg-[#F7FAF8] transition-colors"
+                          draggable={rowDrag.draggable}
+                          onDragStart={rowDrag.onDragStart}
+                          onDragOver={rowDrag.onDragOver}
+                          onDragLeave={rowDrag.onDragLeave}
+                          onDrop={rowDrag.onDrop}
+                          onDragEnd={rowDrag.onDragEnd}
+                          className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
                         >
                           <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                            {animal.id}
+                            <div className="flex items-center gap-1.5">
+                              {animalesDrag.canDrag && (
+                                <span
+                                  title="Arrastra para mover arriba o abajo"
+                                  className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                              <span>{animal.id}</span>
+                            </div>
                           </td>
                           <td className="py-2 px-3 font-mono text-[#3C5145] whitespace-nowrap">
                             {animal.loteId}
@@ -1870,6 +2044,8 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
             filterLoteId={filterLoteId}
             filterCategoria={filterCategoria}
             searchQuery={searchQuery}
+            customOrder={tabOrders?.['aumento:pesajes']}
+            onReorder={(ids) => onReorderTab('aumento:pesajes', ids)}
             onSavePesaje={onSavePesaje}
             onDeletePesaje={onDeletePesaje}
             onExportCsv={() => onExportCsv('pesajes')}
@@ -1887,6 +2063,8 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
             filterLoteId={filterLoteId}
             filterCategoria={filterCategoria}
             searchQuery={searchQuery}
+            customOrder={tabOrders?.['aumento:sanidad']}
+            onReorder={(ids) => onReorderTab('aumento:sanidad', ids)}
             onSaveSanidad={onSaveSanidad}
             onDeleteSanidad={onDeleteSanidad}
             onExportCsv={() => onExportCsv('sanidad')}
@@ -3194,10 +3372,31 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                                   )
                                 : null;
 
+                            const rowDrag = ventasDrag.getItemDragProps(v.id);
+
                             return (
-                              <tr key={v.id} className="hover:bg-[#F7FAF8]">
+                              <tr
+                                key={v.id}
+                                draggable={rowDrag.draggable}
+                                onDragStart={rowDrag.onDragStart}
+                                onDragOver={rowDrag.onDragOver}
+                                onDragLeave={rowDrag.onDragLeave}
+                                onDrop={rowDrag.onDrop}
+                                onDragEnd={rowDrag.onDragEnd}
+                                className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
+                              >
                                 <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                                  {v.id}
+                                  <div className="flex items-center gap-1.5">
+                                    {ventasDrag.canDrag && (
+                                      <span
+                                        title="Arrastra para mover arriba o abajo"
+                                        className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                      >
+                                        <GripVertical className="w-3.5 h-3.5" />
+                                      </span>
+                                    )}
+                                    <span>{v.id}</span>
+                                  </div>
                                 </td>
                                 <td className="py-2 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
                                   {v.fecha}
@@ -3409,12 +3608,12 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                 </div>
 
                 {/* Tabla Resumen de Liquidación 50% por Lote (PDF, $ Pago y Seleccionar) */}
-                {filteredLotes.length > 0 && (
+                {filteredLotesVentas.length > 0 && (
                   <div className="border border-[#D4DFD7] rounded-lg overflow-hidden">
                     <div className="px-4 py-2.5 bg-[#FAFBF9] border-b border-[#E4EBE6] flex items-center justify-between">
                       <h3 className="text-xs font-bold text-[#1B4332]">
                         Resumen de Ventas y Liquidación 50% por Lote (
-                        {filteredLotes.length})
+                        {filteredLotesVentas.length})
                       </h3>
                       <span className="text-[11px] text-[#52665A]">
                         Registra abonos con &quot;Pago&quot;, imprime PDF o
@@ -3463,22 +3662,39 @@ export const GanadoAumentoView: React.FC<GanadoAumentoViewProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E8EFEA]">
-                          {filteredLotes.map((lote) => {
+                          {filteredLotesVentas.map((lote) => {
                             const socio = socioMap.get(lote.socioId);
                             const m = calcMetricasAumento(lote);
                             const soldCab = lote.cabezasVendidas ?? 0;
                             const isSelected = currentLot?.id === lote.id;
+                            const rowDrag = ventasLotesDrag.getItemDragProps(lote.id);
                             return (
                               <tr
                                 key={lote.id}
-                                className={
+                                draggable={rowDrag.draggable}
+                                onDragStart={rowDrag.onDragStart}
+                                onDragOver={rowDrag.onDragOver}
+                                onDragLeave={rowDrag.onDragLeave}
+                                onDrop={rowDrag.onDrop}
+                                onDragEnd={rowDrag.onDragEnd}
+                                className={`${
                                   isSelected
                                     ? 'bg-[#EDF7EF]/60'
                                     : 'hover:bg-[#F7FAF8]'
-                                }
+                                } transition-colors ${rowDrag.indicatorClassName}`}
                               >
                                 <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                                  {lote.id}
+                                  <div className="flex items-center gap-1.5">
+                                    {ventasLotesDrag.canDrag && (
+                                      <span
+                                        title="Arrastra para mover arriba o abajo"
+                                        className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                      >
+                                        <GripVertical className="w-3.5 h-3.5" />
+                                      </span>
+                                    )}
+                                    <span>{lote.id}</span>
+                                  </div>
                                 </td>
                                 <td className="py-2 px-3 whitespace-nowrap text-[#111C16]">
                                   {socio?.nombre ?? lote.socioId}

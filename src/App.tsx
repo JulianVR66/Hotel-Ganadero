@@ -305,11 +305,22 @@ export default function App() {
           };
         }
         const targetId = originalId || animal.id;
+        const prevOrder = prev.tabOrders?.['propio:animales'];
+        const nextOrders =
+          originalId && originalId !== animal.id && prevOrder
+            ? {
+                ...(prev.tabOrders ?? {}),
+                'propio:animales': prevOrder.map((id) =>
+                  id === originalId ? animal.id : id
+                ),
+              }
+            : prev.tabOrders;
         return {
           ...prev,
           animalesPropios: prev.animalesPropios.map((a) =>
             a.id === targetId ? animal : a
           ),
+          tabOrders: nextOrders,
         };
       },
       isNew ? `Registro animal ${animal.id}` : `Edición animal ${animal.id}`
@@ -702,11 +713,22 @@ export default function App() {
           };
         }
         const targetId = originalId || animal.id;
+        const prevOrder = prev.tabOrders?.['aumento:animales'];
+        const nextOrders =
+          originalId && originalId !== animal.id && prevOrder
+            ? {
+                ...(prev.tabOrders ?? {}),
+                'aumento:animales': prevOrder.map((id) =>
+                  id === originalId ? animal.id : id
+                ),
+              }
+            : prev.tabOrders;
         return {
           ...prev,
           animalesAumento: prev.animalesAumento.map((a) =>
             a.id === targetId ? animal : a
           ),
+          tabOrders: nextOrders,
         };
       },
       isNew
@@ -1179,6 +1201,25 @@ export default function App() {
     showToast('success', `Registro ${id} eliminado.`);
   };
 
+  const handleReorderTab = (orderKey: string, orderedIds: string[]) => {
+    updateState(
+      (prev) => {
+        const nextOrders = { ...(prev.tabOrders ?? {}) };
+        if (orderedIds.length === 0) {
+          delete nextOrders[orderKey];
+        } else {
+          nextOrders[orderKey] = orderedIds;
+        }
+        return {
+          ...prev,
+          tabOrders: nextOrders,
+        };
+      },
+      `Reordenamiento en ${orderKey}`,
+      false
+    );
+  };
+
   // Exportación, Importación y Respaldos
   const handleExportXlsx = async () => {
     try {
@@ -1436,6 +1477,8 @@ export default function App() {
             onExportCsv={handleExportCsv}
             onExportXlsx={handleExportXlsx}
             onOpenReceipt={setReceiptData}
+            tabOrders={data.tabOrders}
+            onReorderTab={handleReorderTab}
           />
         )}
 
@@ -1464,6 +1507,8 @@ export default function App() {
             onExportCsv={handleExportCsv}
             onExportXlsx={handleExportXlsx}
             onOpenReceipt={setReceiptData}
+            tabOrders={data.tabOrders}
+            onReorderTab={handleReorderTab}
           />
         )}
 
@@ -1475,6 +1520,8 @@ export default function App() {
             sociosAumento={data.sociosAumento}
             lotesAumento={data.lotesAumento}
             sanidadGastos={data.sanidadGastos}
+            customOrder={data.tabOrders?.['resumen:integrantes']}
+            onReorder={(ids) => handleReorderTab('resumen:integrantes', ids)}
             onExportCsv={handleExportCsv}
             onExportXlsx={handleExportXlsx}
           />

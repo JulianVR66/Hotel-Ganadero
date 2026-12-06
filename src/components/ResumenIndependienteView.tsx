@@ -1,5 +1,10 @@
 import React, { useMemo } from 'react';
-import { Download, FileSpreadsheet, ShieldCheck } from 'lucide-react';
+import {
+  Download,
+  FileSpreadsheet,
+  GripVertical,
+  ShieldCheck,
+} from 'lucide-react';
 import {
   AnimalPropio,
   Integrante,
@@ -15,6 +20,8 @@ import {
   formatKg,
 } from '../utils/format';
 import { CsvSection } from '../utils/excel';
+import { applyTabOrder } from '../utils/reorder';
+import { useScopedDragReorder } from '../hooks/useScopedDragReorder';
 
 interface ResumenIndependienteViewProps {
   integrantes: Integrante[];
@@ -23,6 +30,8 @@ interface ResumenIndependienteViewProps {
   sociosAumento: SocioAumento[];
   lotesAumento: LoteAumento[];
   sanidadGastos: SanidadGastoRecord[];
+  customOrder?: string[];
+  onReorder?: (orderedIds: string[]) => void;
   onExportCsv: (section: CsvSection) => void;
   onExportXlsx: () => void;
 }
@@ -36,6 +45,8 @@ export const ResumenIndependienteView: React.FC<
   sociosAumento,
   lotesAumento,
   sanidadGastos,
+  customOrder,
+  onReorder,
   onExportCsv,
   onExportXlsx,
 }) => {
@@ -49,6 +60,18 @@ export const ResumenIndependienteView: React.FC<
       ),
     [integrantes, lotesPropios, animalesPropios, sanidadGastos]
   );
+
+  const orderedResumenRows = useMemo(
+    () => applyTabOrder(resumenRows, (r) => r.id, customOrder, 'end'),
+    [resumenRows, customOrder]
+  );
+
+  const resumenDrag = useScopedDragReorder({
+    groupKey: 'resumen:integrantes',
+    allDisplayIds: orderedResumenRows.map((r) => r.id),
+    visibleIds: orderedResumenRows.map((r) => r.id),
+    onReorder: (_groupKey, ids) => onReorder?.(ids),
+  });
 
   const totalesPropio = useMemo(() => {
     return resumenRows.reduce(
@@ -204,11 +227,32 @@ export const ResumenIndependienteView: React.FC<
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E8EFEA]">
-              {resumenRows.map((row) => (
-                <tr key={row.id} className="hover:bg-[#F7FAF8]">
-                  <td className="py-3 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                    {row.id}
-                  </td>
+              {orderedResumenRows.map((row) => {
+                const rowDrag = resumenDrag.getItemDragProps(row.id);
+                return (
+                  <tr
+                    key={row.id}
+                    draggable={rowDrag.draggable}
+                    onDragStart={rowDrag.onDragStart}
+                    onDragOver={rowDrag.onDragOver}
+                    onDragLeave={rowDrag.onDragLeave}
+                    onDrop={rowDrag.onDrop}
+                    onDragEnd={rowDrag.onDragEnd}
+                    className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
+                  >
+                    <td className="py-3 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        {resumenDrag.canDrag && (
+                          <span
+                            title="Arrastra para mover arriba o abajo"
+                            className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        <span>{row.id}</span>
+                      </div>
+                    </td>
                   <td className="py-3 px-3 font-medium text-[#111C16] whitespace-nowrap">
                     {row.nombre}
                   </td>
@@ -250,7 +294,8 @@ export const ResumenIndependienteView: React.FC<
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className="bg-[#1B4332] text-white font-semibold">

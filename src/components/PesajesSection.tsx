@@ -7,6 +7,7 @@ import {
   Scale,
   X,
   AlertCircle,
+  GripVertical,
 } from 'lucide-react';
 import {
   AnimalIndividualBase,
@@ -19,6 +20,8 @@ import {
   generateNextPesajeId,
   getTodayIsoDate,
 } from '../utils/format';
+import { applyTabOrder } from '../utils/reorder';
+import { useScopedDragReorder } from '../hooks/useScopedDragReorder';
 
 export interface LotOption {
   id: string;
@@ -39,6 +42,8 @@ interface PesajesSectionProps {
   filterLoteId: string;
   filterCategoria: string;
   searchQuery: string;
+  customOrder?: string[];
+  onReorder?: (orderedIds: string[]) => void;
   onSavePesaje: (pesaje: PesajeRecord, isNew: boolean) => void;
   onDeletePesaje: (id: string) => void;
   onExportCsv: () => void;
@@ -53,6 +58,8 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
   filterLoteId,
   filterCategoria,
   searchQuery,
+  customOrder,
+  onReorder,
   onSavePesaje,
   onDeletePesaje,
   onExportCsv,
@@ -127,8 +134,19 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
       .reverse();
   }, [linePesajesSorted, lotMap, animalMap]);
 
+  const orderedEnrichedRows = useMemo(
+    () =>
+      applyTabOrder(
+        enrichedRows,
+        (r) => r.pesaje.id,
+        customOrder,
+        'start'
+      ),
+    [enrichedRows, customOrder]
+  );
+
   const filteredRows = useMemo(() => {
-    return enrichedRows.filter(({ pesaje, lot, animal }) => {
+    return orderedEnrichedRows.filter(({ pesaje, lot, animal }) => {
       if (filterOwnerId !== 'ALL' && lot?.ownerId !== filterOwnerId) {
         return false;
       }
@@ -152,12 +170,19 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
       return true;
     });
   }, [
-    enrichedRows,
+    orderedEnrichedRows,
     filterOwnerId,
     filterLoteId,
     filterCategoria,
     searchQuery,
   ]);
+
+  const pesajesDrag = useScopedDragReorder({
+    groupKey: linea === 'propio' ? 'propio:pesajes' : 'aumento:pesajes',
+    allDisplayIds: orderedEnrichedRows.map((r) => r.pesaje.id),
+    visibleIds: filteredRows.map((r) => r.pesaje.id),
+    onReorder: (_groupKey, ids) => onReorder?.(ids),
+  });
 
   const filterGdpSummary = useMemo(() => {
     const validGdps = filteredRows
@@ -390,11 +415,32 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
                     gdpGramos,
                     rendimientoPct,
                     gdpInterval,
-                  }) => (
-                    <tr key={pesaje.id} className="hover:bg-[#F7FAF8]">
-                      <td className="py-2.5 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                        {pesaje.id}
-                      </td>
+                  }) => {
+                    const rowDrag = pesajesDrag.getItemDragProps(pesaje.id);
+                    return (
+                      <tr
+                        key={pesaje.id}
+                        draggable={rowDrag.draggable}
+                        onDragStart={rowDrag.onDragStart}
+                        onDragOver={rowDrag.onDragOver}
+                        onDragLeave={rowDrag.onDragLeave}
+                        onDrop={rowDrag.onDrop}
+                        onDragEnd={rowDrag.onDragEnd}
+                        className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
+                      >
+                        <td className="py-2.5 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            {pesajesDrag.canDrag && (
+                              <span
+                                title="Arrastra para mover arriba o abajo"
+                                className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                            <span>{pesaje.id}</span>
+                          </div>
+                        </td>
                       <td className="py-2.5 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
                         {pesaje.fecha}
                       </td>
@@ -516,8 +562,9 @@ export const PesajesSection: React.FC<PesajesSectionProps> = ({
                       </div>
                     </td>
                   </tr>
-                )
-              )}
+                    );
+                  }
+                )}
             </tbody>
           </table>
           </div>

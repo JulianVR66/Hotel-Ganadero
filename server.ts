@@ -18,6 +18,7 @@ interface PersistedAppState {
   ventasAumento?: unknown[];
   pesajes: unknown[];
   sanidadGastos: unknown[];
+  tabOrders?: Record<string, string[]>;
 }
 
 interface BackupFilePayload {
@@ -134,6 +135,7 @@ function buildInitialSeed(): PersistedAppState {
     ventasAumento: [],
     pesajes: [],
     sanidadGastos: [],
+    tabOrders: {},
   };
 }
 
@@ -163,6 +165,14 @@ function normalizeState(input: PersistedAppState): PersistedAppState {
     ventasAumento: Array.isArray(input.ventasAumento) ? input.ventasAumento : [],
     pesajes: Array.isArray(input.pesajes) ? input.pesajes : [],
     sanidadGastos: Array.isArray(input.sanidadGastos) ? input.sanidadGastos : [],
+    tabOrders:
+      input.tabOrders && typeof input.tabOrders === 'object'
+        ? Object.fromEntries(
+            Object.entries(input.tabOrders).filter(
+              ([k, v]) => typeof k === 'string' && Array.isArray(v)
+            )
+          )
+        : {},
   };
 }
 

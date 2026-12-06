@@ -16,6 +16,7 @@ import {
   AlertCircle,
   FileSpreadsheet,
   Printer,
+  GripVertical,
 } from 'lucide-react';
 import {
   AnimalPropio,
@@ -52,6 +53,8 @@ import { LotOption, PesajesSection } from './PesajesSection';
 import { SanidadSection } from './SanidadSection';
 import { SanidadAlertsBanner } from './SanidadAlertsBanner';
 import { ReceiptModalData } from './VentaReceiptModal';
+import { applyTabOrder } from '../utils/reorder';
+import { useScopedDragReorder } from '../hooks/useScopedDragReorder';
 
 interface GanadoPropioViewProps {
   integrantes: Integrante[];
@@ -77,6 +80,8 @@ interface GanadoPropioViewProps {
   onExportCsv: (section: CsvSection) => void;
   onExportXlsx: () => void;
   onOpenReceipt: (receipt: ReceiptModalData) => void;
+  tabOrders?: Record<string, string[]>;
+  onReorderTab: (orderKey: string, orderedIds: string[]) => void;
 }
 
 type PropioSubTab = 'lotes' | 'animales' | 'pesajes' | 'sanidad' | 'ventas';
@@ -162,6 +167,8 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
   onExportCsv,
   onExportXlsx,
   onOpenReceipt,
+  tabOrders,
+  onReorderTab,
 }) => {
   const [selectedIntegranteId, setSelectedIntegranteId] = useState<string>('ALL');
   const [subTab, setSubTab] = useState<PropioSubTab>('lotes');
@@ -249,47 +256,107 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
     );
   }, [lotesPropios, selectedIntegranteId]);
 
-  const filteredLotes = useMemo(() => {
-    return lotesPropios.filter((l) => {
-      if (
-        selectedIntegranteId !== 'ALL' &&
-        l.integranteId !== selectedIntegranteId
-      ) {
-        return false;
-      }
-      if (filterLoteId !== 'ALL' && l.id !== filterLoteId) {
-        return false;
-      }
-      if (filterCategoria !== 'ALL' && l.categoria !== filterCategoria) {
-        return false;
-      }
-      if (searchQuery.trim() && (subTab === 'lotes' || subTab === 'ventas')) {
-        const q = searchQuery.toLowerCase();
-        const integName =
-          integranteMap.get(l.integranteId)?.nombre.toLowerCase() ?? '';
-        return (
-          l.id.toLowerCase().includes(q) ||
-          l.proveedor.toLowerCase().includes(q) ||
-          l.categoria.toLowerCase().includes(q) ||
-          (l.raza ?? '').toLowerCase().includes(q) ||
-          (l.comprador ?? '').toLowerCase().includes(q) ||
-          integName.includes(q)
-        );
-      }
-      return true;
-    });
-  }, [
-    lotesPropios,
-    selectedIntegranteId,
-    filterLoteId,
-    filterCategoria,
-    searchQuery,
-    subTab,
-    integranteMap,
-  ]);
+  const orderedIntegrantes = useMemo(
+    () =>
+      applyTabOrder(
+        integrantes,
+        (i) => i.id,
+        tabOrders?.['propio:integrantes'],
+        'end'
+      ),
+    [integrantes, tabOrders]
+  );
+
+  const orderedLotesTab = useMemo(
+    () =>
+      applyTabOrder(
+        lotesPropios,
+        (l) => l.id,
+        tabOrders?.['propio:lotes'],
+        'end'
+      ),
+    [lotesPropios, tabOrders]
+  );
+
+  const orderedLotesVentas = useMemo(
+    () =>
+      applyTabOrder(
+        lotesPropios,
+        (l) => l.id,
+        tabOrders?.['propio:ventas_resumen_lotes'],
+        'end'
+      ),
+    [lotesPropios, tabOrders]
+  );
+
+  const orderedAnimales = useMemo(
+    () =>
+      applyTabOrder(
+        animalesPropios,
+        (a) => a.id,
+        tabOrders?.['propio:animales'],
+        'end'
+      ),
+    [animalesPropios, tabOrders]
+  );
+
+  const filterLotePredicate = (l: LotePropio) => {
+    if (
+      selectedIntegranteId !== 'ALL' &&
+      l.integranteId !== selectedIntegranteId
+    ) {
+      return false;
+    }
+    if (filterLoteId !== 'ALL' && l.id !== filterLoteId) {
+      return false;
+    }
+    if (filterCategoria !== 'ALL' && l.categoria !== filterCategoria) {
+      return false;
+    }
+    if (searchQuery.trim() && (subTab === 'lotes' || subTab === 'ventas')) {
+      const q = searchQuery.toLowerCase();
+      const integName =
+        integranteMap.get(l.integranteId)?.nombre.toLowerCase() ?? '';
+      return (
+        l.id.toLowerCase().includes(q) ||
+        l.proveedor.toLowerCase().includes(q) ||
+        l.categoria.toLowerCase().includes(q) ||
+        (l.raza ?? '').toLowerCase().includes(q) ||
+        (l.comprador ?? '').toLowerCase().includes(q) ||
+        integName.includes(q)
+      );
+    }
+    return true;
+  };
+
+  const filteredLotes = useMemo(
+    () => orderedLotesTab.filter(filterLotePredicate),
+    [
+      orderedLotesTab,
+      selectedIntegranteId,
+      filterLoteId,
+      filterCategoria,
+      searchQuery,
+      subTab,
+      integranteMap,
+    ]
+  );
+
+  const filteredLotesVentas = useMemo(
+    () => orderedLotesVentas.filter(filterLotePredicate),
+    [
+      orderedLotesVentas,
+      selectedIntegranteId,
+      filterLoteId,
+      filterCategoria,
+      searchQuery,
+      subTab,
+      integranteMap,
+    ]
+  );
 
   const filteredAnimales = useMemo(() => {
-    return animalesPropios.filter((a) => {
+    return orderedAnimales.filter((a) => {
       if (
         selectedIntegranteId !== 'ALL' &&
         a.integranteId !== selectedIntegranteId
@@ -318,7 +385,7 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
       return true;
     });
   }, [
-    animalesPropios,
+    orderedAnimales,
     selectedIntegranteId,
     filterLoteId,
     filterCategoria,
@@ -408,42 +475,50 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
     );
   };
 
+  const orderedVentas = useMemo(() => {
+    const sorted = [...ventasPropios].sort((a, b) => {
+      const cmpDate = b.fecha.localeCompare(a.fecha);
+      return cmpDate !== 0 ? cmpDate : b.id.localeCompare(a.id);
+    });
+    return applyTabOrder(
+      sorted,
+      (v) => v.id,
+      tabOrders?.['propio:ventas_historial'],
+      'start'
+    );
+  }, [ventasPropios, tabOrders]);
+
   const filteredVentas = useMemo(() => {
-    return [...ventasPropios]
-      .filter((v) => {
-        if (
-          selectedIntegranteId !== 'ALL' &&
-          v.integranteId !== selectedIntegranteId
-        ) {
-          return false;
-        }
-        if (filterLoteId !== 'ALL' && v.loteId !== filterLoteId) {
-          return false;
-        }
-        if (filterCategoria !== 'ALL') {
-          const lote = lotePropioMap.get(v.loteId);
-          if (lote?.categoria !== filterCategoria) return false;
-        }
-        if (searchQuery.trim() && subTab === 'ventas') {
-          const q = searchQuery.toLowerCase();
-          const integName =
-            integranteMap.get(v.integranteId)?.nombre.toLowerCase() ?? '';
-          return (
-            v.id.toLowerCase().includes(q) ||
-            v.loteId.toLowerCase().includes(q) ||
-            v.areteDetalle.toLowerCase().includes(q) ||
-            (v.comprador ?? '').toLowerCase().includes(q) ||
-            integName.includes(q)
-          );
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const cmpDate = b.fecha.localeCompare(a.fecha);
-        return cmpDate !== 0 ? cmpDate : b.id.localeCompare(a.id);
-      });
+    return orderedVentas.filter((v) => {
+      if (
+        selectedIntegranteId !== 'ALL' &&
+        v.integranteId !== selectedIntegranteId
+      ) {
+        return false;
+      }
+      if (filterLoteId !== 'ALL' && v.loteId !== filterLoteId) {
+        return false;
+      }
+      if (filterCategoria !== 'ALL') {
+        const lote = lotePropioMap.get(v.loteId);
+        if (lote?.categoria !== filterCategoria) return false;
+      }
+      if (searchQuery.trim() && subTab === 'ventas') {
+        const q = searchQuery.toLowerCase();
+        const integName =
+          integranteMap.get(v.integranteId)?.nombre.toLowerCase() ?? '';
+        return (
+          v.id.toLowerCase().includes(q) ||
+          v.loteId.toLowerCase().includes(q) ||
+          v.areteDetalle.toLowerCase().includes(q) ||
+          (v.comprador ?? '').toLowerCase().includes(q) ||
+          integName.includes(q)
+        );
+      }
+      return true;
+    });
   }, [
-    ventasPropios,
+    orderedVentas,
     selectedIntegranteId,
     filterLoteId,
     filterCategoria,
@@ -452,6 +527,43 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
     lotePropioMap,
     integranteMap,
   ]);
+
+  const integrantesDrag = useScopedDragReorder({
+    groupKey: 'propio:integrantes',
+    allDisplayIds: orderedIntegrantes.map((i) => i.id),
+    visibleIds: orderedIntegrantes.map((i) => i.id),
+    axis: 'horizontal',
+    allowInteractiveDrag: true,
+    onReorder: onReorderTab,
+  });
+
+  const lotesDrag = useScopedDragReorder({
+    groupKey: 'propio:lotes',
+    allDisplayIds: orderedLotesTab.map((l) => l.id),
+    visibleIds: filteredLotes.map((l) => l.id),
+    onReorder: onReorderTab,
+  });
+
+  const animalesDrag = useScopedDragReorder({
+    groupKey: 'propio:animales',
+    allDisplayIds: orderedAnimales.map((a) => a.id),
+    visibleIds: filteredAnimales.map((a) => a.id),
+    onReorder: onReorderTab,
+  });
+
+  const ventasDrag = useScopedDragReorder({
+    groupKey: 'propio:ventas_historial',
+    allDisplayIds: orderedVentas.map((v) => v.id),
+    visibleIds: filteredVentas.map((v) => v.id),
+    onReorder: onReorderTab,
+  });
+
+  const ventasLotesDrag = useScopedDragReorder({
+    groupKey: 'propio:ventas_resumen_lotes',
+    allDisplayIds: orderedLotesVentas.map((l) => l.id),
+    visibleIds: filteredLotesVentas.map((l) => l.id),
+    onReorder: onReorderTab,
+  });
 
   const lotOptions = useMemo<LotOption[]>(() => {
     return lotesPropios.map((l) => ({
@@ -899,25 +1011,48 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
               Todos los integrantes ({integrantes.length})
             </button>
 
-            {integrantes.map((integ) => {
+            {orderedIntegrantes.map((integ) => {
               const active = selectedIntegranteId === integ.id;
+              const dragProps = integrantesDrag.getItemDragProps(integ.id);
               return (
-                <button
+                <div
                   key={integ.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
+                  draggable={dragProps.draggable}
+                  onDragStart={dragProps.onDragStart}
+                  onDragOver={dragProps.onDragOver}
+                  onDragLeave={dragProps.onDragLeave}
+                  onDrop={dragProps.onDrop}
+                  onDragEnd={dragProps.onDragEnd}
                   onClick={() => {
                     setSelectedIntegranteId(integ.id);
                     setFilterLoteId('ALL');
                   }}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedIntegranteId(integ.id);
+                      setFilterLoteId('ALL');
+                    }
+                  }}
+                  title={
+                    integrantesDrag.canDrag
+                      ? 'Clic para filtrar · Arrastra para mover'
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer select-none ${
                     active
                       ? 'bg-[#1B4332] text-white'
                       : 'bg-[#F2F6F3] text-[#2D4236] hover:bg-[#D8F3DC]'
-                  }`}
+                  } ${dragProps.indicatorClassName}`}
                 >
-                  <span className="font-mono mr-1.5">{integ.id}</span>
+                  {integrantesDrag.canDrag && (
+                    <GripVertical className="w-3 h-3 opacity-60 cursor-grab active:cursor-grabbing shrink-0" />
+                  )}
+                  <span className="font-mono mr-1">{integ.id}</span>
                   <span>{integ.nombre}</span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -1343,16 +1478,35 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                       Math.abs(lotAnimStats.totalKg - lote.pesoTotalKg) < 0.05;
                     const fletePorCab = getFletePorCabeza(lote);
                     const lotPerf = lotPerfMap.get(lote.id);
+                    const rowDrag = lotesDrag.getItemDragProps(lote.id);
 
                     return (
                       <tr
                         key={lote.id}
-                        className="hover:bg-[#F7FAF8] transition-colors"
+                        draggable={rowDrag.draggable}
+                        onDragStart={rowDrag.onDragStart}
+                        onDragOver={rowDrag.onDragOver}
+                        onDragLeave={rowDrag.onDragLeave}
+                        onDrop={rowDrag.onDrop}
+                        onDragEnd={rowDrag.onDragEnd}
+                        className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
                       >
                         <td className="py-2.5 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                          <div>{lote.id}</div>
-                          <div className="text-[11px] font-sans font-normal text-[#52665A]">
-                            {animalCount}/{lote.cabezas} fichas
+                          <div className="flex items-center gap-1.5">
+                            {lotesDrag.canDrag && (
+                              <span
+                                title="Arrastra para mover arriba o abajo"
+                                className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                            <div>
+                              <div>{lote.id}</div>
+                              <div className="text-[11px] font-sans font-normal text-[#52665A]">
+                                {animalCount}/{lote.cabezas} fichas
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
@@ -2651,11 +2805,31 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                                     Math.max(1, v.cabezas)
                                 )
                               : 0;
+                          const rowDrag = ventasDrag.getItemDragProps(v.id);
 
                           return (
-                            <tr key={v.id} className="hover:bg-[#F7FAF8]">
+                            <tr
+                              key={v.id}
+                              draggable={rowDrag.draggable}
+                              onDragStart={rowDrag.onDragStart}
+                              onDragOver={rowDrag.onDragOver}
+                              onDragLeave={rowDrag.onDragLeave}
+                              onDrop={rowDrag.onDrop}
+                              onDragEnd={rowDrag.onDragEnd}
+                              className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
+                            >
                               <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                                {v.id}
+                                <div className="flex items-center gap-1.5">
+                                  {ventasDrag.canDrag && (
+                                    <span
+                                      title="Arrastra para mover arriba o abajo"
+                                      className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                    >
+                                      <GripVertical className="w-3.5 h-3.5" />
+                                    </span>
+                                  )}
+                                  <span>{v.id}</span>
+                                </div>
                               </td>
                               <td className="py-2 px-3 tabular-nums text-[#3C5145] whitespace-nowrap">
                                 {v.fecha}
@@ -2791,11 +2965,11 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
               </div>
 
               {/* Tabla resumen de ventas por lote */}
-              {filteredLotes.length > 0 && (
+              {filteredLotesVentas.length > 0 && (
                 <div className="border border-[#D4DFD7] rounded-lg overflow-hidden">
                   <div className="px-4 py-2.5 bg-[#FAFBF9] border-b border-[#E4EBE6] flex items-center justify-between">
                     <h3 className="text-xs font-bold text-[#1B4332]">
-                      Resumen de Ventas por Lote ({filteredLotes.length})
+                      Resumen de Ventas por Lote ({filteredLotesVentas.length})
                     </h3>
                     <span className="text-[11px] text-[#52665A]">
                       Haz clic en &quot;Seleccionar&quot; para cargar el lote en el formulario
@@ -2828,22 +3002,39 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E8EFEA]">
-                        {filteredLotes.map((lote) => {
+                        {filteredLotesVentas.map((lote) => {
                           const integ = integranteMap.get(lote.integranteId);
                           const vendio = hasLotePropioVenta(lote);
                           const utilidad = calcUtilidadLotePropio(lote);
                           const isSelected = currentLot?.id === lote.id;
+                          const rowDrag = ventasLotesDrag.getItemDragProps(lote.id);
                           return (
                             <tr
                               key={lote.id}
-                              className={
+                              draggable={rowDrag.draggable}
+                              onDragStart={rowDrag.onDragStart}
+                              onDragOver={rowDrag.onDragOver}
+                              onDragLeave={rowDrag.onDragLeave}
+                              onDrop={rowDrag.onDrop}
+                              onDragEnd={rowDrag.onDragEnd}
+                              className={`${
                                 isSelected
                                   ? 'bg-[#EDF7EF]/60'
                                   : 'hover:bg-[#F7FAF8]'
-                              }
+                              } transition-colors ${rowDrag.indicatorClassName}`}
                             >
                               <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                                {lote.id}
+                                <div className="flex items-center gap-1.5">
+                                  {ventasLotesDrag.canDrag && (
+                                    <span
+                                      title="Arrastra para mover arriba o abajo"
+                                      className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                    >
+                                      <GripVertical className="w-3.5 h-3.5" />
+                                    </span>
+                                  )}
+                                  <span>{lote.id}</span>
+                                </div>
                               </td>
                               <td className="py-2 px-3 whitespace-nowrap text-[#111C16]">
                                 {integ?.nombre ?? lote.integranteId}
@@ -3127,13 +3318,30 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
                     {filteredAnimales.map((animal) => {
                       const integ = integranteMap.get(animal.integranteId);
                       const perf = animalPerfMap.get(animal.id);
+                      const rowDrag = animalesDrag.getItemDragProps(animal.id);
                       return (
                         <tr
                           key={animal.id}
-                          className="hover:bg-[#F7FAF8] transition-colors"
+                          draggable={rowDrag.draggable}
+                          onDragStart={rowDrag.onDragStart}
+                          onDragOver={rowDrag.onDragOver}
+                          onDragLeave={rowDrag.onDragLeave}
+                          onDrop={rowDrag.onDrop}
+                          onDragEnd={rowDrag.onDragEnd}
+                          className={`hover:bg-[#F7FAF8] transition-colors ${rowDrag.indicatorClassName}`}
                         >
                           <td className="py-2 px-3 font-mono font-semibold text-[#1B4332] whitespace-nowrap">
-                            {animal.id}
+                            <div className="flex items-center gap-1.5">
+                              {animalesDrag.canDrag && (
+                                <span
+                                  title="Arrastra para mover arriba o abajo"
+                                  className="text-[#7A8F82] hover:text-[#1B4332] cursor-grab active:cursor-grabbing shrink-0"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                              <span>{animal.id}</span>
+                            </div>
                           </td>
                           <td className="py-2 px-3 font-mono text-[#3C5145] whitespace-nowrap">
                             {animal.loteId}
@@ -3299,6 +3507,8 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
             filterLoteId={filterLoteId}
             filterCategoria={filterCategoria}
             searchQuery={searchQuery}
+            customOrder={tabOrders?.['propio:pesajes']}
+            onReorder={(ids) => onReorderTab('propio:pesajes', ids)}
             onSavePesaje={onSavePesaje}
             onDeletePesaje={onDeletePesaje}
             onExportCsv={() => onExportCsv('pesajes')}
@@ -3316,6 +3526,8 @@ export const GanadoPropioView: React.FC<GanadoPropioViewProps> = ({
             filterLoteId={filterLoteId}
             filterCategoria={filterCategoria}
             searchQuery={searchQuery}
+            customOrder={tabOrders?.['propio:sanidad']}
+            onReorder={(ids) => onReorderTab('propio:sanidad', ids)}
             onSaveSanidad={onSaveSanidad}
             onDeleteSanidad={onDeleteSanidad}
             onExportCsv={() => onExportCsv('sanidad')}

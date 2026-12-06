@@ -92,5 +92,6 @@ export function createInitialDataState(): AppDataState {
     ventasAumento: [],
     pesajes: [],
     sanidadGastos: [],
+    tabOrders: {},
   };
 }

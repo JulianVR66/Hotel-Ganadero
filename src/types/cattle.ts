@@ -283,6 +283,7 @@ export interface AppDataState {
   ventasAumento: VentaParcialAumento[];
   pesajes: PesajeRecord[];
   sanidadGastos: SanidadGastoRecord[];
+  tabOrders?: Record<string, string[]>;
 }
 
 export interface LocalBackupSnapshot {
